@@ -1,0 +1,9 @@
+mark_id	visible_mark	a_x	a_y	b_x	b_y	projective_trial
+border-upper-left	Upper-left printed frame intersection	1007	314	273	119	fit
+border-upper-right	Upper-right printed frame intersection	1034	1377	1407	181	fit
+border-lower-right	Lower-right printed frame intersection	190	1427	1355	1069	fit
+note-n	First N in the note at the lower left	420	334	312	818	fit
+ring-over-left-cyan	Red center inside a round outline above the left cyan rectangle	767	589	582	387	holdout
+red-below-magenta	Red center inside the small box below the magenta band	633	871	909	550	holdout
+red-at-forked-leaders	Red center where forked leaders meet just past the magenta band	701	951	1012	445	holdout
+red-at-right-cyan	Red center on the left edge of the right cyan drawing	660	1017	1064	510	holdout

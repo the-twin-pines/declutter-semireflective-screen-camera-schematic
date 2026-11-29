@@ -30,6 +30,8 @@ private source collections are outside this upload.
 The two AES utility photographs show the same identified drawing from different
 views and remain separate sources. The clearer title in 2005 resolves the letter
 in **10430-K1**. Photo 2005 is not a third program-description page.
+The [paired view index](utility-10430-k1.md) locates both title blocks and
+records native-pixel positions for eight common marks.
 
 The differently named uploads `image-1795013072185.jpg` and
 `image-1795013078305.jpg` are byte-identical to 2003 and 2004 respectively. Repeated
