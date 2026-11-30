@@ -1,0 +1,123 @@
+module ContrastWitnessTests
+
+import Data.List
+import Data.Text
+import SchematicRaster
+import VerifyCoverage
+import ContrastWitness
+import System
+
+covering
+fail_with : Text → IO value
+fail_with message = do
+  putStrLn ("FAIL\tcontrast-witness-test\t" ++ message)
+  exitFailure
+
+covering
+expect_pass : Text → Either Text value → IO ()
+expect_pass label (Right _) = putStrLn ("PASS\t" ++ label)
+expect_pass label (Left message) = fail_with (label ++ ": " ++ message)
+
+covering
+expect_rejection : Text → Text → Either Text value → IO ()
+expect_rejection label expected (Left message) =
+  if isPrefixOf expected message
+     then putStrLn ("PASS\t" ++ label ++ "\t" ++ message)
+     else fail_with (label ++ " rejected for wrong reason: " ++ message)
+expect_rejection label expected (Right _) = fail_with (label ++ " was falsely accepted")
+
+-- Literal small-image samples establish the expected decision independently
+-- of the enhancer, which is not called anywhere in these tests.
+covering
+two_samples : Pixel → Pixel → IO Image
+two_samples mark background = do
+  image ← new_image 2 1 >>= require_right
+  _ ← put_pixel image 0 0 mark
+  _ ← put_pixel image 1 0 background
+  pure image
+
+probe : Pixel → Pixel → ContrastProbe
+probe mark background = StrokeBesideBackground "letter-stroke" 0 0 1 0 0 mark background
+
+frozen_digest : Text
+frozen_digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+manifest_header : Text
+manifest_header = "version contrast-witness-v1\nsource 2 1 " ++ frozen_digest ++ "\n"
+
+manifest_region : Text
+manifest_region = "region letter-stroke 0 0 2 1\n"
+
+manifest_probe : Text
+manifest_probe = "probe letter-stroke 0 0 1 0 r 100 100 100 80 80 80\n"
+
+covering
+main : IO ()
+main = do
+  arguments ← getArgs
+  [_, digest_fixture] ← pure arguments
+    | _ ⇒ fail_with "usage: contrast-witness-tests PATH_TO_photo-review-original.ppm"
+  verify_input_digest "f372049e5e464a2ae81091479f8262d18197998dccece77720f7ede7b85ccc28" digest_fixture >>=
+    expect_pass "known-public-fixture-sha256"
+  verify_input_digest frozen_digest digest_fixture >>=
+    expect_rejection "wrong-source-digest" "SOURCE_DIGEST:"
+  bright ← two_samples (RGB 100 100 100) (RGB 80 80 80)
+  let bright_probe = probe (RGB 100 100 100) (RGB 80 80 80)
+  candidate_half ← two_samples (RGB 150 150 150) (RGB 140 140 140)
+  verify_native_probe bright_stroke bright candidate_half bright_probe >>= expect_pass "bright-stroke-at-half-contrast"
+  candidate_below_half ← two_samples (RGB 149 149 149) (RGB 140 140 140)
+  verify_native_probe bright_stroke bright candidate_below_half bright_probe >>=
+    expect_rejection "bright-stroke-below-half-contrast" "LOCAL_INFORMATION:"
+  erased ← two_samples (RGB 128 128 128) (RGB 128 128 128)
+  verify_native_probe bright_stroke bright erased bright_probe >>=
+    expect_rejection "erased-bright-stroke" "LOCAL_INFORMATION:"
+  reversed ← two_samples (RGB 0 0 0) (RGB 255 255 255)
+  verify_native_probe bright_stroke bright reversed bright_probe >>=
+    expect_rejection "high-contrast-reversed-stroke" "LOCAL_INFORMATION:"
+  verify_native_probe dark_stroke bright bright bright_probe >>=
+    expect_rejection "source-polarity-mismatch" "UNSUPPORTED_WITNESS:"
+
+  dark ← two_samples (RGB 80 80 80) (RGB 100 100 100)
+  let dark_probe = probe (RGB 80 80 80) (RGB 100 100 100)
+  dark_candidate ← two_samples (RGB 120 120 120) (RGB 130 130 130)
+  verify_native_probe dark_stroke dark dark_candidate dark_probe >>= expect_pass "dark-stroke-at-half-contrast"
+  verify_native_probe dark_stroke dark erased dark_probe >>=
+    expect_rejection "erased-dark-stroke" "LOCAL_INFORMATION:"
+
+  faint ← two_samples (RGB 87 87 87) (RGB 80 80 80)
+  verify_native_probe bright_stroke faint faint (probe (RGB 87 87 87) (RGB 80 80 80)) >>=
+    expect_rejection "source-below-evidence-floor" "UNSUPPORTED_WITNESS:"
+  low_valid ← two_samples (RGB 88 88 88) (RGB 80 80 80)
+  let low_probe = probe (RGB 88 88 88) (RGB 80 80 80)
+  verify_native_probe bright_stroke low_valid low_valid low_probe >>= expect_pass "source-and-candidate-at-eight-level-floor"
+  verify_native_probe bright_stroke low_valid faint low_probe >>=
+    expect_rejection "candidate-below-eight-level-floor" "LOCAL_INFORMATION:"
+  wrong_source ← two_samples (RGB 101 100 100) (RGB 80 80 80)
+  verify_native_probe bright_stroke wrong_source bright bright_probe >>=
+    expect_rejection "same-shape-wrong-source-rgb" "SOURCE_IDENTITY:"
+
+  manifest ← require_right (parse_contrast_manifest (manifest_header ++ manifest_region ++ manifest_probe))
+  verify_native_contrast bright_stroke manifest bright candidate_half >>= expect_pass "complete-native-manifest"
+  wrong_shape ← new_image 3 1 >>= require_right
+  verify_native_contrast bright_stroke manifest bright wrong_shape >>=
+    expect_rejection "candidate-dimension-mismatch" "FRAME_SHAPE:"
+  expect_rejection "empty-manifest-evidence" "NONVACUITY:"
+    (parse_contrast_manifest manifest_header)
+  expect_rejection "region-without-probes" "NONVACUITY:"
+    (parse_contrast_manifest (manifest_header ++ manifest_region))
+  expect_rejection "duplicate-region-name" "REGION_IDENTITY:"
+    (parse_contrast_manifest (manifest_header ++ manifest_region ++ manifest_region ++ manifest_probe))
+  expect_rejection "out-of-frame-region" "REGION_FRAME:"
+    (parse_contrast_manifest (manifest_header ++ "region letter-stroke 0 0 3 1\n" ++ manifest_probe))
+  expect_rejection "outside-region-probe" "PROBE_FRAME:"
+    (parse_contrast_manifest (manifest_header ++ "region letter-stroke 0 0 1 1\n" ++ manifest_probe))
+  expect_rejection "invalid-channel" "PROBE_CHANNEL:"
+    (parse_contrast_manifest (manifest_header ++ manifest_region ++
+      "probe letter-stroke 0 0 1 0 all 100 100 100 80 80 80\n"))
+  expect_rejection "zero-distance-probe" "PROBE_COORDINATES:"
+    (parse_contrast_manifest (manifest_header ++ manifest_region ++
+      "probe letter-stroke 0 0 0 0 r 100 100 100 80 80 80\n"))
+  expect_rejection "unknown-row" "MANIFEST_ROWS:"
+    (parse_contrast_manifest (manifest_header ++ manifest_region ++ manifest_probe ++ "trust generated-text\n"))
+  expect_rejection "invalid-polarity" "POLARITY:" (parse_stroke_polarity "signed")
+  putStrLn "PASS\tcontrast-witness synthetic suite; photographic character accuracy NOT_ESTABLISHED"
