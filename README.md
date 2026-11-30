@@ -1,5 +1,11 @@
 # Inspectable schematic cleanup in Idriç
 
+The [polarity-aware region comparison](docs/contrast-polarity-v1.md) now handles
+bright HMI lettering as well as dark printed marks. It retains the unchanged
+crop, produces three explicit contrast candidates, and checks source-bound
+stroke witnesses independently. A private five-photo development trial found
+useful local improvements and OCR regressions; no mode is accepted globally.
+
 Pinned third-party model sources and private testing entrypoints are in
 [the model-comparison experiment](experiments/model-comparison/README.md).
 They cover UVDoc, NAFNet, PaddleOCR and its PaddleX inference dependency.
@@ -107,6 +113,7 @@ The command interfaces are:
 | Executable | Arguments |
 | --- | --- |
 | `cleanup` | `enhance INPUT.ppm OUTPUT.ppm RADIUS GAIN NOISE` |
+| `cleanup` | `enhance-mode dark\|bright\|signed INPUT.ppm OUTPUT.ppm RADIUS GAIN NOISE` |
 | `cleanup` | `crop INPUT.ppm OUTPUT.ppm LEFT TOP WIDTH HEIGHT` |
 | `assemble` | `LAYOUT.tsv INPUT_DIRECTORY OUTPUT.pnm` |
 

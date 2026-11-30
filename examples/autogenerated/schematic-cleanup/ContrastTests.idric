@@ -1,0 +1,172 @@
+module ContrastTests
+
+import Data.Text
+import SchematicRaster
+import System
+
+-- These checks use explicit independently calculated pixels, including the
+-- known positive-residual erasure of the historical dark-only operation.
+covering
+fail_with : Text → IO value
+fail_with message = do
+  putStrLn ("FAIL: " ++ message)
+  exitFailure
+
+covering
+require_right : Either Text value → IO value
+require_right (Left message) = fail_with message
+require_right (Right value) = pure value
+
+covering
+check : Text → Bool → IO ()
+check label True = putStrLn ("PASS: " ++ label)
+check label False = fail_with label
+
+same_pixel : Pixel → Pixel → Bool
+same_pixel first second =
+  first.red ≟ second.red && first.green ≟ second.green && first.blue ≟ second.blue
+
+covering
+expect_pixel : Text → Image → Int → Int → Pixel → IO ()
+expect_pixel label image column row expected = do
+  Just actual ← pixel_at image column row
+    | Nothing ⇒ fail_with (label ++ ": pixel coordinate rejected")
+  check label (same_pixel actual expected)
+
+solid_image : Int → Int → Pixel → IO (Either Text Image)
+solid_image columns rows sample = do
+  Right image ← new_image columns rows
+    | Left message ⇒ pure (Left message)
+  Right () ← for_indices_result (cast rows) 0 $ \row ⇒
+    for_indices_result (cast columns) 0 $ \column ⇒ do
+      accepted ← put_pixel image column row sample
+      pure (if accepted then Right () else Left "fixture coordinate rejected")
+    | Left message ⇒ pure (Left message)
+  pure (Right image)
+
+same_images : Image → Image → IO (Either Text ())
+same_images first second =
+  if image_width first /= image_width second || image_height first /= image_height second
+    then pure (Left "image dimensions differ") else
+    for_indices_result (cast (image_height first)) 0 $ \row ⇒
+      for_indices_result (cast (image_width first)) 0 $ \column ⇒ do
+        Just first_sample ← pixel_at first column row
+          | Nothing ⇒ pure (Left "first image coordinate rejected")
+        Just second_sample ← pixel_at second column row
+          | Nothing ⇒ pure (Left "second image coordinate rejected")
+        pure (if same_pixel first_sample second_sample then Right ()
+              else Left "legacy and explicit-dark pixels differ")
+
+covering
+check_channel_modes : IO ()
+check_channel_modes = do
+  let ordinary = LocalContrast 1 2 3
+  check "dark mode retains negative residual after noise threshold"
+    (normalize_with_mode ordinary dark_marks 100 90 ≟ 241)
+  check "bright mode retains positive residual after noise threshold"
+    (normalize_with_mode ordinary bright_marks 100 110 ≟ 14)
+  check "signed mode keeps positive and negative residuals around grey"
+    (normalize_with_mode ordinary signed_marks 100 110 ≟ 142 &&
+     normalize_with_mode ordinary signed_marks 100 90 ≟ 114)
+  check "opposite-polarity marks are suppressed only in explicit one-sided modes"
+    (normalize_with_mode ordinary dark_marks 100 110 ≟ 255 &&
+     normalize_with_mode ordinary bright_marks 100 90 ≟ 0)
+  check "noise threshold includes both endpoints and exact zero"
+    (normalize_with_mode ordinary bright_marks 100 103 ≟ 0 &&
+     normalize_with_mode ordinary dark_marks 100 97 ≟ 255 &&
+     normalize_with_mode ordinary signed_marks 100 103 ≟ 128 &&
+     normalize_with_mode ordinary signed_marks 100 97 ≟ 128 &&
+     normalize_with_mode ordinary signed_marks 100 100 ≟ 128)
+  let strongest = LocalContrast 1 16 0
+  check "all modes clip at byte limits without sign wrap"
+    (normalize_with_mode strongest dark_marks 255 0 ≟ 0 &&
+     normalize_with_mode strongest bright_marks 0 255 ≟ 255 &&
+     normalize_with_mode strongest signed_marks 100 110 ≟ 255 &&
+     normalize_with_mode strongest signed_marks 100 90 ≟ 0)
+
+covering
+check_flat_fields : IO ()
+check_flat_fields = do
+  source ← solid_image 4 2 (RGB 70 80 90) >>= require_right
+  let contrast = LocalContrast 1 4 0
+  dark ← enhance_with_mode source contrast dark_marks >>= require_right
+  bright ← enhance_with_mode source contrast bright_marks >>= require_right
+  signed ← enhance_with_mode source contrast signed_marks >>= require_right
+  for_indices 2 0 $ \row ⇒
+    for_indices 4 0 $ \column ⇒ do
+      expect_pixel "flat field remains uniform in dark mode" dark column row white
+      expect_pixel "flat field remains uniform in bright mode" bright column row black
+      expect_pixel "flat field remains uniform in signed mode" signed column row (RGB 128 128 128)
+      expect_pixel "flat source remains unchanged" source column row (RGB 70 80 90)
+
+covering
+check_bright_stroke : IO ()
+check_bright_stroke = do
+  source ← solid_image 4 2 (RGB 70 80 90) >>= require_right
+  accepted ← put_pixel source 0 0 (RGB 230 240 250)
+  check "bright stroke fixture admitted" accepted
+  let contrast = LocalContrast 1 1 0
+  bright ← enhance_with_mode source contrast bright_marks >>= require_right
+  signed ← enhance_with_mode source contrast signed_marks >>= require_right
+  dark ← enhance_with_mode source contrast dark_marks >>= require_right
+  legacy ← enhance source contrast >>= require_right
+  -- Corner contains four samples: red mean=(230+3*70)/4=110.
+  -- Adjacent column contains six: red mean=floor((230+5*70)/6)=96.
+  expect_pixel "bright corner survives with four-sample clipped mean" bright 0 0 (RGB 120 120 120)
+  expect_pixel "signed corner preserves positive contrast" signed 0 0 (RGB 248 248 248)
+  expect_pixel "six-sample neighbor retains negative contrast in signed mode" signed 1 0 (RGB 102 102 102)
+  expect_pixel "one-sided bright mode clips negative neighbor" bright 1 0 black
+  expect_pixel "distant flat background remains black" bright 3 1 black
+  expect_pixel "legacy dark operation loses the bright stroke" dark 0 0 white
+  expect_pixel "legacy distant flat background is also white" dark 3 1 white
+  _ ← same_images legacy dark >>= require_right
+  check "legacy enhance is byte-identical to explicit dark mode" True
+  check "non-square dimensions are retained" (image_width bright ≟ 4 && image_height bright ≟ 2)
+  expect_pixel "bright-stroke source remains unchanged" source 0 0 (RGB 230 240 250)
+  expect_pixel "neighbor source remains unchanged" source 1 0 (RGB 70 80 90)
+
+covering
+check_dark_stroke : IO ()
+check_dark_stroke = do
+  source ← solid_image 4 2 (RGB 200 190 180) >>= require_right
+  accepted ← put_pixel source 0 0 (RGB 40 30 20)
+  check "dark stroke fixture admitted" accepted
+  let contrast = LocalContrast 1 1 0
+  dark ← enhance_with_mode source contrast dark_marks >>= require_right
+  signed ← enhance_with_mode source contrast signed_marks >>= require_right
+  bright ← enhance_with_mode source contrast bright_marks >>= require_right
+  -- Corner red mean=(40+3*200)/4=160; residual=-120.
+  -- Adjacent mean=floor((40+5*200)/6)=173; residual=27.
+  expect_pixel "dark corner survives with four-sample clipped mean" dark 0 0 (RGB 135 135 135)
+  expect_pixel "signed corner preserves negative contrast" signed 0 0 (RGB 8 8 8)
+  expect_pixel "signed neighbor keeps positive residual" signed 1 0 (RGB 155 155 155)
+  expect_pixel "one-sided bright mode suppresses the dark corner" bright 0 0 black
+  expect_pixel "dark source remains unchanged" source 0 0 (RGB 40 30 20)
+
+covering
+check_rejection : IO ()
+check_rejection = do
+  source ← solid_image 1 1 (RGB 20 30 40) >>= require_right
+  invalid_radius ← enhance_with_mode source (LocalContrast 0 1 0) bright_marks
+  case invalid_radius of
+    Left _ ⇒ check "bright mode rejects invalid radius" True
+    Right _ ⇒ fail_with "invalid radius accepted"
+  invalid_gain ← enhance_with_mode source (LocalContrast 1 17 0) signed_marks
+  case invalid_gain of
+    Left _ ⇒ check "signed mode rejects excessive gain" True
+    Right _ ⇒ fail_with "excessive gain accepted"
+  invalid_noise ← enhance_with_mode source (LocalContrast 1 1 (-1)) dark_marks
+  case invalid_noise of
+    Left _ ⇒ check "dark mode rejects negative noise threshold" True
+    Right _ ⇒ fail_with "negative noise accepted"
+  expect_pixel "rejected operations do not mutate the original" source 0 0 (RGB 20 30 40)
+
+covering
+main : IO ()
+main = do
+  check_channel_modes
+  check_flat_fields
+  check_bright_stroke
+  check_dark_stroke
+  check_rejection
+  putStrLn "PASS: explicit contrast polarity, known raster values, and unchanged sources"
