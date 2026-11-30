@@ -1,0 +1,6 @@
+name	role	location	bytes	sha256	acquisition_status
+uvdoc-best-model	document unwarping	upstream/uvdoc/model/best_model.pkl	32158393	7e90861b8a516eb4bc51f84bd889cb77275743d2d1d3ca8091951ec9f2b7da23	BUNDLED_BYTES_HASHED_NOT_LOADED
+NAFNet-GoPro-width32	deblurring	https://drive.google.com/file/d/1Fr2QadtDCEXg6iwWX8OzeZLbHOx2t5Bj/view?usp=sharing	UNKNOWN	UNKNOWN	OFFICIAL_LINK_NOT_ACQUIRED
+NAFNet-SIDD-width32	denoising	https://drive.google.com/file/d/1lsByk21Xw-6aW7epCwOQxvm6HYCQZPHZ/view?usp=sharing	UNKNOWN	UNKNOWN	OFFICIAL_LINK_NOT_ACQUIRED
+PP-OCRv5_mobile_det	text detection	https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/PP-OCRv5_mobile_det_infer.tar	UNKNOWN	UNKNOWN	OFFICIAL_LINK_NOT_ACQUIRED
+en_PP-OCRv5_mobile_rec	English text recognition	https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/en_PP-OCRv5_mobile_rec_infer.tar	UNKNOWN	UNKNOWN	OFFICIAL_LINK_NOT_ACQUIRED

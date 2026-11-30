@@ -1,0 +1,85 @@
+# Shared read-only source checks. Source this from the two public entrypoints.
+
+var git_command = $(command -v git)
+var realpath_command = $(command -v realpath)
+var sha_command = $(command -v sha256sum)
+var stat_command = $(command -v stat)
+var dirname_command = $(command -v dirname)
+var basename_command = $(command -v basename)
+var mkdir_command = $(command -v mkdir)
+var copy_command = $(command -v cp)
+var env_command = $(command -v env)
+var cat_command = $(command -v cat)
+var date_command = $(command -v date)
+
+proc fail(message) {
+  printf '\033[31mFAIL\033[0m %s\n' "$message" >&2
+  exit 2
+}
+
+proc require_record_path(label, candidate) {
+  if (candidate === '' or len(candidate.split(u'\n')) !== 1 or
+      len(candidate.split(u'\r')) !== 1 or len(candidate.split(u'\t')) !== 1) {
+    fail "$label must be nonempty and have no tab or newline characters"
+  }
+}
+
+proc require_canonical_directory(label, candidate) {
+  require_record_path "$label" "$candidate"
+  if ! test -d "$candidate" { fail "$label is not an existing directory" }
+  if test -L "$candidate" { fail "$label must not be a symbolic link" }
+  var resolved = $("$realpath_command" -e -- "$candidate")
+  if (resolved !== candidate) { fail "$label must be a canonical absolute path" }
+}
+
+proc verify_sources(repo_root) {
+  require_canonical_directory REPO_ROOT "$repo_root"
+  var root_toplevel = $("$git_command" -C "$repo_root" rev-parse --show-toplevel)
+  if (root_toplevel !== repo_root) { fail 'REPO_ROOT is not the repository Git toplevel' }
+
+  var specifications = [
+    u'uvdoc\t4c9b82b537057aff2526e6dd118a847cdd072e82\thttps://github.com/tanguymagne/UVDoc.git\tLICENSE',
+    u'nafnet\t2b4af71ebe098a92a75910c233a3965a3e93ede4\thttps://github.com/megvii-research/NAFNet.git\tLICENSE',
+    u'paddleocr\ta040ff0a8bc90ae95d730d3005d190787ff32d6d\thttps://github.com/PaddlePaddle/PaddleOCR.git\tLICENSE',
+    u'paddlex\t0e27be0ea79bb999db2906a2ff45b68be65fd868\thttps://github.com/PaddlePaddle/PaddleX.git\tLICENSE'
+  ]
+  for specification in (specifications) {
+    var fields = specification.split(u'\t')
+    var model_name = fields[0]
+    var expected_head = fields[1]
+    var expected_url = fields[2]
+    var source_path = "experiments/model-comparison/upstream/$model_name"
+    var source_root = "$repo_root/$source_path"
+    require_canonical_directory "$model_name source" "$source_root"
+    var source_toplevel = $("$git_command" -C "$source_root" rev-parse --show-toplevel)
+    if (source_toplevel !== source_root) { fail "$model_name is not its own Git toplevel" }
+    var observed_head = $("$git_command" -C "$source_root" rev-parse HEAD)
+    if (observed_head !== expected_head) { fail "$model_name HEAD differs from the selected pin" }
+    var expected_gitlink = '160000 ' ++ expected_head ++ u' 0\t' ++ source_path
+    var observed_gitlink = $("$git_command" -C "$repo_root" ls-files --stage -- "$source_path")
+    if (observed_gitlink !== expected_gitlink) { fail "$model_name staged gitlink differs from the selected pin" }
+    var registered_path = $("$git_command" -C "$repo_root" config --blob=:.gitmodules --get "submodule.$source_path.path")
+    var registered_url = $("$git_command" -C "$repo_root" config --blob=:.gitmodules --get "submodule.$source_path.url")
+    if (registered_path !== source_path or registered_url !== expected_url) {
+      fail "$model_name staged submodule registration differs from the source contract"
+    }
+    var origin_url = $("$git_command" -C "$source_root" remote get-url origin)
+    if (origin_url !== expected_url) { fail "$model_name origin URL differs from the registered upstream" }
+    var dirty = $("$git_command" -C "$source_root" status --porcelain=v1 --untracked-files=all --ignored=matching)
+    if (dirty !== '') { fail "$model_name source contains changed, untracked or ignored files" }
+    var license_basename = fields[3]
+    var license_path = "$source_root/$license_basename"
+    if ! test -f "$license_path" { fail "$model_name license file is missing" }
+    if test -L "$license_path" { fail "$model_name license file is a symbolic link" }
+    printf '\033[32mPASS\033[0m %s source %s\n' "$model_name" "$observed_head"
+  }
+
+  var checkpoint = "$repo_root/experiments/model-comparison/upstream/uvdoc/model/best_model.pkl"
+  if ! test -f "$checkpoint" { fail 'UVDoc bundled checkpoint is missing' }
+  if test -L "$checkpoint" { fail 'UVDoc checkpoint must not be a symbolic link' }
+  var checkpoint_digest = $("$sha_command" < "$checkpoint").split(' ')[0]
+  if (checkpoint_digest !== '7e90861b8a516eb4bc51f84bd889cb77275743d2d1d3ca8091951ec9f2b7da23') {
+    fail 'UVDoc checkpoint SHA-256 differs from the selected checkpoint'
+  }
+  printf '\033[32mPASS\033[0m UVDoc bundled checkpoint SHA-256\n'
+}

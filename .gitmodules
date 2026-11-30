@@ -1,0 +1,12 @@
+[submodule "experiments/model-comparison/upstream/uvdoc"]
+	path = experiments/model-comparison/upstream/uvdoc
+	url = https://github.com/tanguymagne/UVDoc.git
+[submodule "experiments/model-comparison/upstream/nafnet"]
+	path = experiments/model-comparison/upstream/nafnet
+	url = https://github.com/megvii-research/NAFNet.git
+[submodule "experiments/model-comparison/upstream/paddleocr"]
+	path = experiments/model-comparison/upstream/paddleocr
+	url = https://github.com/PaddlePaddle/PaddleOCR.git
+[submodule "experiments/model-comparison/upstream/paddlex"]
+	path = experiments/model-comparison/upstream/paddlex
+	url = https://github.com/PaddlePaddle/PaddleX.git

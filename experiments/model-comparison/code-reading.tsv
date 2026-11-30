@@ -1,0 +1,21 @@
+implementation	path_under_submodule	inspection_target
+uvdoc	model.py	UVDocnet residual architecture and coupled 2D/3D grid predictions
+uvdoc	utils.py	checkpoint loading and bilinear source sampling
+uvdoc	demo.py	local image path, device selection and output overwrite behavior
+uvdoc	requirements_demo.txt	historical demo dependency pins
+nafnet	basicsr/models/archs/NAFNet_arch.py	SimpleGate, NAFBlock and restoration encoder/decoder
+nafnet	basicsr/models/archs/arch_util.py	LayerNorm2d
+nafnet	basicsr/models/archs/local_arch.py	local pooling conversion
+nafnet	basicsr/demo.py	disk-only image input and explicit output path
+nafnet	basicsr/models/base_model.py	checkpoint loading and params entry
+nafnet	basicsr/models/image_restoration_model.py	inference behavior and no_grad boundary
+paddleocr	configs/rec/PP-OCRv5/multi_language/en_PP-OCRv5_mobile_rec.yaml	English recognizer architecture and preprocessing
+paddleocr	configs/det/PP-OCRv5/PP-OCRv5_mobile_det.yml	mobile detector architecture and thresholds
+paddleocr	ppocr/postprocess/rec_postprocess.py	character decoding
+paddleocr	ppocr/postprocess/db_postprocess.py	text-box postprocessing
+paddleocr	ppocr/utils/dict/ppocrv5_en_dict.txt	English recognizer alphabet
+paddleocr	paddleocr/_pipelines/ocr.py	CLI model selection and optional preprocessing defaults
+paddlex	paddlex/inference/models/__init__.py	predictor admission and local model identity checks
+paddlex	paddlex/configs/pipelines/OCR.yaml	default OCR submodels
+paddlex	paddlex/inference/utils/official_models.py	weight retrieval and import-time host checks
+paddlex	paddlex/utils/fonts.py	visualization font acquisition
