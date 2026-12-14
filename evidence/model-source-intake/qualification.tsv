@@ -1,0 +1,20 @@
+check	status	boundary	detail
+four_submodule_pins	PASS	local source	Exact source HEADs, staged gitlinks, registration URLs and clean source trees checked.
+bundled_uvdoc_checkpoint	PASS	local bytes	32158393 bytes; SHA256 7e90861b8a516eb4bc51f84bd889cb77275743d2d1d3ca8091951ec9f2b7da23.
+grease_parse	PASS	host parser	inspect.grease, source-contract.grease and run-uvdoc.grease.
+missing_arguments_and_input	PASS	host guards	Expected exit 2.
+escaped_output	PASS	host guards	Output outside private run prefix refused.
+reused_output	PASS	host guards	Expected exit 2; existing receipt bytes unchanged.
+private_permissions	PASS	host filesystem	Run directory 700 and staged input 600.
+venv_entrypoint	PASS	host interpreter	Final executable symlink retained; python -m site reports the virtual environment.
+original_preservation_after_failure	PASS	host bytes	Synthetic source digest unchanged after failed upstream invocation.
+post_run_source_inspection	PASS	local source	Four source checkouts remain clean at selected revisions.
+fixture_png_decode	PASS	host decoder	Existing public PNG fixture decoded as PNG 2x2; not a model output.
+uvdoc_inference	BLOCKED_MISSING_RUNTIME	host invocation	Actual unmodified demo exited 1 at ModuleNotFoundError: No module named 'cv2'.
+uvdoc_successful_output_branch	NOT_RUN	model output	No model-produced output exists from this attempt.
+uvdoc_cpu_checkpoint_loading	NOT_RUN	model runtime	Missing cv2 stopped execution before checkpoint loading.
+nafnet_inference	NOT_RUN	model runtime	Source retained; separate checkpoints not acquired.
+paddleocr_inference	NOT_RUN	model runtime	Source retained; separate checkpoints not acquired.
+optical_and_connectivity_acceptance	NOT_RUN	photographic evidence	Source intake and failure controls do not establish image fidelity.
+grease_runtime	OBSERVED	host runtime	Oils 0.37.0; source 5651cf97a1b5042f24f14112a7ade9a1518eb0bc; engine SHA256 7e31cd05b7a9d8fb2a4a9e003a7f3fcb0159138506d17f0fb28da8cbe22aa85c.
+sanitizer_acceptance	NOT_RUN	host runtime	ASAN_OPTIONS=detect_leaks=0 used for ptrace-host compatibility.

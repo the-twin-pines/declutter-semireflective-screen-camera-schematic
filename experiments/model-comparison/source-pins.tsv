@@ -1,0 +1,5 @@
+name	path	upstream_url	commit	reference	license_path	purpose
+uvdoc	experiments/model-comparison/upstream/uvdoc	https://github.com/tanguymagne/UVDoc.git	4c9b82b537057aff2526e6dd118a847cdd072e82	upstream main observed 2026-11-30	LICENSE	document geometry
+nafnet	experiments/model-comparison/upstream/nafnet	https://github.com/megvii-research/NAFNet.git	2b4af71ebe098a92a75910c233a3965a3e93ede4	upstream main observed 2026-11-30	LICENSE	deblur and denoise
+paddleocr	experiments/model-comparison/upstream/paddleocr	https://github.com/PaddlePaddle/PaddleOCR.git	a040ff0a8bc90ae95d730d3005d190787ff32d6d	v3.3.1	LICENSE	text detection and English recognition
+paddlex	experiments/model-comparison/upstream/paddlex	https://github.com/PaddlePaddle/PaddleX.git	0e27be0ea79bb999db2906a2ff45b68be65fd868	v3.3.1	LICENSE	Paddle inference and model acquisition

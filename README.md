@@ -1,5 +1,10 @@
 # Inspectable schematic cleanup in Idriç
 
+Pinned third-party model sources and private testing entrypoints are in
+[the model-comparison experiment](experiments/model-comparison/README.md).
+They cover UVDoc, NAFNet, PaddleOCR and its PaddleX inference dependency.
+Source intake does not establish model execution or photographic acceptance.
+
 Current result: **partial photographic reconstruction**. The registration
 implementation now compiles and executes through the pinned Idriç/Chez path;
 all twelve photographs were processed. Main control and power sheets are

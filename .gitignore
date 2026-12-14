@@ -2,6 +2,7 @@
 /outputs/
 /work/
 /toolchain/
+/.private/
 **/build/
 *.ttc
 *.ttm
