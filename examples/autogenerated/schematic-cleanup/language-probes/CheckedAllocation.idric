@@ -1,0 +1,32 @@
+module CheckedAllocation
+
+import Data.Buffer
+import System
+
+%foreign "scheme,chez:schematic-allocate-or-empty"
+guarded_allocate : Int → PrimIO Buffer
+
+%foreign "scheme,chez:schematic-force-allocation-condition"
+force_allocation_condition : PrimIO Buffer
+
+covering
+main : IO ()
+main = do
+  bytes ← primIO (guarded_allocate 3)
+  size ← rawSize bytes
+  if size ≟ 3
+    then do
+      setBits8 bytes 2 173
+      sample ← getBits8 bytes 2
+      if sample ≟ 173
+        then putStrLn "PASS: guarded allocation returns usable mutable bytes"
+        else exitFailure
+    else exitFailure
+  -- Exercise the identical guard with an injected exception and no large allocation.
+  refused ← primIO force_allocation_condition
+  refused_size ← rawSize refused
+  if refused_size ≟ 0
+    then putStrLn "PASS: raised allocator condition returns the empty sentinel"
+    else do
+      putStrLn ("FAIL: expected empty allocation sentinel, actual size " ++ show refused_size)
+      exitFailure
