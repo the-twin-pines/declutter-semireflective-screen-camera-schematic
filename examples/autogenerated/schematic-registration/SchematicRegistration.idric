@@ -63,11 +63,12 @@ validation_anchors = [(26,26)]
 -- This is a known synthetic fixture, NOT a claim that real sheets have codes.
 -- Integer-only powers; the code uses at most seven low-order sheet bits.
 -- Recursive calls reduce a nonnegative argument by one each time.
-power_two : Int → Int
-power_two exponent = if exponent <= 0 then 1 else 2 × power_two (exponent - 1)
+power_two : Nat → Int
+power_two Z = 1
+power_two (S exponent) = 2 × power_two exponent
 
 binary_digit : Int → Int → Int
-binary_digit sheet bit = (sheet `div` (power_two bit)) `mod` 2
+binary_digit sheet bit = (sheet `div` (power_two (cast bit))) `mod` 2
 
 parity : Int → List Int → Int
 parity sheet bits = (sum (map (binary_digit sheet) bits)) `mod` 2
@@ -170,7 +171,7 @@ pixel_value sheet camera pose both_clip sensor_x sensor_y =
       mask = mask_at pose camera flash_x flash_y both_clip sensor_x sensor_y
       (column, row) = unproject pose sensor_x sensor_y
       noise = ((sensor_x × 11 + sensor_y × 7 + sheet × 13 + camera × 3) `mod` 9) - 4
-      shadow = if sensor_x > 26 && camera ≟ 0 then 12 else 0 in
+      shadow = the Int (if sensor_x > 26 && camera ≟ 0 then 12 else 0) in
   case mask of
     Cropped ⇒ -1
     Saturated ⇒ 255
@@ -366,8 +367,8 @@ score_one sheet first second first_pose second_pose counts (column, row) =
   let truth = printed_ink sheet column row
       output = fuse first.image second.image first_pose second_pose column row
       valid_source = audit first second column row output
-      source_ok = case output of Unresolved ⇒ 0; _ ⇒ if valid_source then 1 else 0
-      source_bad = case output of Unresolved ⇒ 0; _ ⇒ if valid_source then 0 else 1 in
+      source_ok = the Int (if valid_source then 1 else 0)
+      source_bad = the Int (if valid_source then 0 else 1) in
   case output of
     Unresolved ⇒ { unknown $= (+ 1) } counts
     FromPixel observed _ _ _ ⇒
@@ -483,11 +484,13 @@ examine sheet =
       let fitted = score_fusion sheet first second pa pb
           geometric_error = pose_error pa first.hidden_pose + pose_error pb second.hidden_pose
           check_negatives = sheet `mod` 5 ≟ 0
-          (recovered, clipped, alien, all_clip, forged) =
+          controls : (Int, Int, Int, Int, Int) =
             if check_negatives then negative_controls sheet first second pa pb
             else (0,0,0,0,0) in
-      Examined 1 baseline fitted baseline_geometry geometric_error (2 × cast (length holdout_points))
-               recovered clipped alien all_clip forged
+      case controls of
+        (recovered, clipped, alien, all_clip, forged) ⇒
+          Examined 1 baseline fitted baseline_geometry geometric_error (2 × cast (length holdout_points))
+                   recovered clipped alien all_clip forged
 
 report_counts : Text → Text → FusionCounts → IO ()
 report_counts split method counts =
@@ -524,9 +527,10 @@ emit_observation sheet camera view sensor_x sensor_y =
                   Just Saturated ⇒ 2
                   Nothing ⇒ 0
       source = at_xy view.exact_sources sensor_x sensor_y
-      coordinates = case source of
-                      Just (Just (x,y)) ⇒ (x,y)
-                      _ ⇒ (-1,-1) in
+      coordinates : (Int, Int) =
+        case source of
+          Just (Just (x,y)) ⇒ (x,y)
+          _ ⇒ (-1,-1) in
   putStrLn ("observation\t" ++ show sheet ++ "\t" ++ show camera ++ "\t" ++
     show sensor_x ++ "\t" ++ show sensor_y ++ "\t" ++ show brightness ++ "\t" ++
     show visible ++ "\t" ++ show (fst coordinates) ++ "\t" ++ show (snd coordinates))
@@ -537,7 +541,8 @@ emit_view sheet camera view = do
   putStrLn ("transform\t" ++ show sheet ++ "\t" ++ show camera ++ "\t" ++
     show pose.shift_x ++ "\t" ++ show pose.shift_y ++ "\t" ++
     show pose.turn ++ "\t" ++ show pose.perspective)
-  traverse_ (\y ⇒ traverse_ (emit_observation sheet camera view) [0..39]) [0..39]
+  let samples = the (List Int) [0..39]
+  traverse_ (\y ⇒ traverse_ (\x ⇒ emit_observation sheet camera view x y) samples) samples
 
 emit_fused : SyntheticView → SyntheticView → Pose → Pose → Int → Int → IO ()
 emit_fused first second first_pose second_pose column row =
