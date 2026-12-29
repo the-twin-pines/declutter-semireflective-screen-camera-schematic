@@ -1,0 +1,238 @@
+module ContrastWitness
+
+import Data.List
+import Data.Text
+import SchematicRaster
+import VerifyCoverage
+import System
+import System.File
+
+public export
+choice stroke_polarity one_of
+  dark_stroke
+  bright_stroke
+
+public export
+record ContrastRegion where
+  constructor NativeRegion
+  region_name : Text
+  left : Int
+  top : Int
+  columns : Int
+  rows : Int
+
+public export
+record ContrastManifest where
+  constructor NativeContrastWitnesses
+  source_width : Int
+  source_height : Int
+  decoded_sha256 : Text
+  regions : List ContrastRegion
+  probes : List ContrastProbe
+
+export
+parse_stroke_polarity : Text → Either Text stroke_polarity
+parse_stroke_polarity "dark" = Right dark_stroke
+parse_stroke_polarity "bright" = Right bright_stroke
+parse_stroke_polarity _ = Left "POLARITY: expected dark or bright source strokes"
+
+coordinate : Text → Either Text Int
+coordinate text =
+  if text ≟ "" || not (all isDigit (unpack text))
+     then Left "MANIFEST_NUMBER: expected an unsigned integer"
+     else case parseInteger {a = Integer} text of
+       Just value ⇒ if value >= 0 && value <= 32768
+                       then Right (cast value)
+                       else Left "MANIFEST_NUMBER: coordinate exceeds 32768"
+       Nothing ⇒ Left "MANIFEST_NUMBER: invalid integer"
+
+valid_digest : Text → Bool
+valid_digest text = length (unpack text) ≟ 64 &&
+  all (\character ⇒ isDigit character || elem character (unpack "abcdef")) (unpack text)
+
+parse_region : Text → Either Text ContrastRegion
+parse_region line = case words line of
+  ["region", name, left_text, top_text, width_text, height_text] ⇒ do
+    left ← coordinate left_text
+    top ← coordinate top_text
+    columns ← coordinate width_text
+    rows ← coordinate height_text
+    if name ≟ "" || columns <= 0 || rows <= 0
+       then Left "REGION_SHAPE: empty region name or dimensions"
+       else Right (NativeRegion name left top columns rows)
+  _ ⇒ Left "REGION_ROW: expected region NAME LEFT TOP WIDTH HEIGHT"
+
+parse_channel : Text → Either Text Int
+parse_channel "r" = Right 0
+parse_channel "g" = Right 1
+parse_channel "b" = Right 2
+parse_channel _ = Left "PROBE_CHANNEL: expected r, g or b"
+
+parse_pixel : Text → Text → Text → Either Text Pixel
+parse_pixel red_text green_text blue_text = do
+  red ← coordinate red_text
+  green ← coordinate green_text
+  blue ← coordinate blue_text
+  if all (\value ⇒ value <= 255) [red, green, blue]
+     then Right (RGB (cast red) (cast green) (cast blue))
+     else Left "PROBE_RGB: sample outside byte range"
+
+parse_contrast_probe : Text → Either Text ContrastProbe
+parse_contrast_probe line = case words line of
+  ["probe", name, mark_x_text, mark_y_text, background_x_text, background_y_text,
+   channel_text, mark_red, mark_green, mark_blue, background_red, background_green, background_blue] ⇒ do
+    mark_x ← coordinate mark_x_text
+    mark_y ← coordinate mark_y_text
+    background_x ← coordinate background_x_text
+    background_y ← coordinate background_y_text
+    channel ← parse_channel channel_text
+    mark ← parse_pixel mark_red mark_green mark_blue
+    background ← parse_pixel background_red background_green background_blue
+    if mark_x ≟ background_x && mark_y ≟ background_y
+       then Left "PROBE_COORDINATES: mark and background must be different points"
+       else Right (StrokeBesideBackground name mark_x mark_y background_x background_y
+                                          channel mark background)
+  _ ⇒ Left "PROBE_ROW: expected probe NAME MARK_X MARK_Y BG_X BG_Y CHANNEL MARK_R MARK_G MARK_B BG_R BG_G BG_B"
+
+inside_region : ContrastRegion → Int → Int → Bool
+inside_region region column row = column >= region.left && row >= region.top &&
+  column < region.left + region.columns && row < region.top + region.rows
+
+unique_names : List Text → Bool
+unique_names [] = True
+unique_names (name :: rest) = not (elem name rest) && unique_names rest
+
+active_line : Text → Bool
+active_line line = trim line /= "" && not (isPrefixOf "#" (trim line))
+
+export
+parse_contrast_manifest : Text → Either Text ContrastManifest
+parse_contrast_manifest text =
+  if length (unpack text) > 65536 then Left "MANIFEST_SIZE: exceeds 64 KiB" else
+  case map words (filter active_line (lines text)) of
+    ["version", "contrast-witness-v1"] :: ["source", width_text, height_text, sha256] :: rows ⇒ do
+      source_width ← coordinate width_text
+      source_height ← coordinate height_text
+      if source_width <= 0 || source_height <= 0 || source_width × source_height > 40000000 ||
+         not (valid_digest sha256)
+         then Left "MANIFEST_SOURCE: invalid dimensions or SHA-256"
+         else do
+           let region_rows = filter (\row ⇒ head' row ≟ Just "region") rows
+           let probe_rows = filter (\row ⇒ head' row ≟ Just "probe") rows
+           if length rows /= length region_rows + length probe_rows ||
+              length region_rows > 64 || length probe_rows > 256
+              then Left "MANIFEST_ROWS: unknown row or region/probe count limit exceeded"
+              else do
+                regions ← traverse (\row ⇒ parse_region (unwords row)) region_rows
+                probes ← traverse (\row ⇒ parse_contrast_probe (unwords row)) probe_rows
+                if null regions || null probes ||
+                   any (\region ⇒ not (any (\probe ⇒ probe.witness_name ≟ region.region_name) probes)) regions
+                   then Left "NONVACUITY: every named region requires an original contrast probe"
+                   else if not (unique_names (map region_name regions))
+                     then Left "REGION_IDENTITY: duplicate region name"
+                     else if any (\region ⇒ region.left + region.columns > source_width ||
+                                                region.top + region.rows > source_height) regions
+                       then Left "REGION_FRAME: region exceeds original dimensions"
+                       else if not (all (\probe ⇒ any (\region ⇒
+                                  region.region_name ≟ probe.witness_name &&
+                                  inside_region region probe.mark_x probe.mark_y &&
+                                  inside_region region probe.background_x probe.background_y) regions) probes)
+                         then Left "PROBE_FRAME: probe does not belong to its named region"
+                         else Right (NativeContrastWitnesses source_width source_height sha256 regions probes)
+    _ ⇒ Left "MANIFEST_HEADER: expected contrast-witness-v1 and source WIDTH HEIGHT SHA256"
+
+same_pixel : Pixel → Pixel → Bool
+same_pixel first second = first.red ≟ second.red && first.green ≟ second.green && first.blue ≟ second.blue
+
+channel_value : Int → Pixel → Int
+channel_value 0 pixel = cast pixel.red
+channel_value 1 pixel = cast pixel.green
+channel_value _ pixel = cast pixel.blue
+
+directed_difference : stroke_polarity → Int → Int → Int
+directed_difference dark_stroke mark background = background - mark
+directed_difference bright_stroke mark background = mark - background
+
+-- Eight RGB byte levels is the explicit source-evidence floor. Candidate
+-- evidence must also retain at least half the observed directed contrast.
+minimum_source_contrast : Int
+minimum_source_contrast = 8
+
+export
+verify_native_probe : stroke_polarity → Image → Image → ContrastProbe → IO (Either Text ())
+verify_native_probe polarity original candidate probe = do
+  Just source_mark ← pixel_at original probe.mark_x probe.mark_y
+    | Nothing ⇒ pure (Left "SOURCE_FRAME: mark coordinate absent")
+  Just source_background ← pixel_at original probe.background_x probe.background_y
+    | Nothing ⇒ pure (Left "SOURCE_FRAME: background coordinate absent")
+  if not (same_pixel source_mark probe.original_mark && same_pixel source_background probe.original_background)
+     then pure (Left ("SOURCE_IDENTITY: frozen RGB disagrees for " ++ probe.witness_name))
+     else do
+       let original_difference = directed_difference polarity (channel_value probe.channel source_mark)
+                                                             (channel_value probe.channel source_background)
+       if original_difference < minimum_source_contrast
+          then pure (Left ("UNSUPPORTED_WITNESS: source has wrong polarity or contrast below 8 for " ++ probe.witness_name))
+          else do
+            Just candidate_mark ← pixel_at candidate probe.mark_x probe.mark_y
+              | Nothing ⇒ pure (Left "OUTPUT_FRAME: mark coordinate absent")
+            Just candidate_background ← pixel_at candidate probe.background_x probe.background_y
+              | Nothing ⇒ pure (Left "OUTPUT_FRAME: background coordinate absent")
+            let candidate_difference = directed_difference polarity (channel_value probe.channel candidate_mark)
+                                                                  (channel_value probe.channel candidate_background)
+            let minimum = max minimum_source_contrast ((original_difference + 1) `div` 2)
+            if candidate_difference < minimum
+               then pure (Left ("LOCAL_INFORMATION: " ++ probe.witness_name ++ " at " ++
+                     show probe.mark_x ++ "," ++ show probe.mark_y ++ " directed_contrast=" ++
+                     show candidate_difference ++ " required=" ++ show minimum))
+               else pure (Right ())
+
+export
+verify_native_contrast : stroke_polarity → ContrastManifest → Image → Image → IO (Either Text ())
+verify_native_contrast polarity manifest original candidate =
+  if null manifest.regions || null manifest.probes
+     then pure (Left "NONVACUITY: no original contrast witnesses")
+     else if any (\image ⇒ image_width image /= manifest.source_width ||
+                              image_height image /= manifest.source_height) [original, candidate]
+       then pure (Left "FRAME_SHAPE: source and candidate must match frozen native dimensions")
+       else check_probes manifest.probes
+  where
+    check_probes : List ContrastProbe → IO (Either Text ())
+    check_probes [] = pure (Right ())
+    check_probes (probe :: rest) = do
+      Right () ← verify_native_probe polarity original candidate probe
+        | Left message ⇒ pure (Left message)
+      check_probes rest
+
+covering
+read_manifest : Text → IO ContrastManifest
+read_manifest path = do
+  Right text ← readFile path
+    | Left error ⇒ require_right (Left ("MANIFEST_READ: " ++ show error))
+  require_right (parse_contrast_manifest text)
+
+covering
+main : IO ()
+main = do
+  arguments ← getArgs
+  case arguments of
+    [_, "sample", original_path, column_text, row_text] ⇒ do
+      column ← require_right (coordinate column_text)
+      row ← require_right (coordinate row_text)
+      original ← read_ppm original_path >>= require_right
+      Just pixel ← pixel_at original column row
+        | Nothing ⇒ require_right (Left "SOURCE_FRAME: requested sample is outside original")
+      putStrLn ("sample\t" ++ show column ++ "\t" ++ show row ++ "\t" ++
+                show pixel.red ++ "\t" ++ show pixel.green ++ "\t" ++ show pixel.blue)
+    [_, mode, manifest_path, original_path, candidate_path] ⇒ do
+      polarity ← require_right (parse_stroke_polarity mode)
+      manifest ← read_manifest manifest_path
+      _ ← verify_input_digest manifest.decoded_sha256 original_path >>= require_right
+      original ← read_ppm original_path >>= require_right
+      candidate ← read_ppm candidate_path >>= require_right
+      _ ← verify_native_contrast polarity manifest original candidate >>= require_right
+      putStrLn ("PASS\tnative-contrast-witnesses\tpolarity=" ++ mode ++ "\tprobes=" ++
+                show (length manifest.probes) ++ "\tregions=" ++ show (length manifest.regions) ++
+                "\twhole-character fidelity NOT_ESTABLISHED")
+    _ ⇒ do
+      putStrLn "usage: contrast-witness dark|bright MANIFEST ORIGINAL.pnm CANDIDATE.pnm | contrast-witness sample ORIGINAL.pnm X Y"
+      exitFailure

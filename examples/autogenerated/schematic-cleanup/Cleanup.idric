@@ -48,21 +48,43 @@ identity_provenance source image =
   "\nsource_height\t" ++ show (image_height image) ++
   "\nspatial_mapping\toutput(x,y) = source(x,y)\nresampling\tnone\ncontent_generation\tnone\n"
 
+parse_contrast_mode : Text → Maybe contrast_mode
+parse_contrast_mode "dark" = Just dark_marks
+parse_contrast_mode "bright" = Just bright_marks
+parse_contrast_mode "signed" = Just signed_marks
+parse_contrast_mode _ = Nothing
+
+mode_name : contrast_mode → Text
+mode_name dark_marks = "dark"
+mode_name bright_marks = "bright"
+mode_name signed_marks = "signed"
+
+mode_formula : contrast_mode → Text
+mode_formula dark_marks = "max(0,255-gain*max(0,local_mean-source_sample-noise))"
+mode_formula bright_marks = "min(255,gain*max(0,source_sample-local_mean-noise))"
+mode_formula signed_marks = "max(0,min(255,128+gain*sign(source_sample-local_mean)*max(0,abs(source_sample-local_mean)-noise)))"
+
 covering
-run_enhancement : Text → Text → Parameters → IO ()
-run_enhancement source destination contrast = do
+run_enhancement_with_mode : Text → Text → Parameters → contrast_mode → IO ()
+run_enhancement_with_mode source destination contrast mode = do
   Right () ← admit_run [source] [destination, destination ++ ".provenance.tsv"]
     | Left message ⇒ fail_with message
   Right image ← read_ppm source
     | Left message ⇒ fail_with message
-  Right enhanced ← enhance image contrast
+  Right enhanced ← enhance_with_mode image contrast mode
     | Left message ⇒ fail_with message
   let provenance = identity_provenance source image ++
         "operation\tper-channel local-mean contrast\nradius\t" ++ show contrast.radius ++
         "\ngain\t" ++ show contrast.gain ++ "\nnoise\t" ++ show contrast.noise ++
-        "\nformula\tmax(0,255-gain*max(0,local_mean-source_sample-noise))\n" ++
+        "\nmode\t" ++ mode_name mode ++ "\nformula\t" ++ mode_formula mode ++ "\n" ++
+        "neighborhood\tinteger mean; rectangle clipped to input bounds; all input pixels included\n" ++
         "interpretation\tlossy enhancement; not proof of reflection separation or electrical correctness\n"
   save_result destination enhanced provenance
+
+covering
+run_enhancement : Text → Text → Parameters → IO ()
+run_enhancement source destination contrast =
+  run_enhancement_with_mode source destination contrast dark_marks
 
 covering
 run_crop : Text → Text → Int → Int → Int → Int → IO ()
@@ -85,6 +107,17 @@ main : IO ()
 main = do
   arguments ← getArgs
   case arguments of
+    [_, "enhance-mode", mode_text, source, destination, radius_text, gain_text, noise_text] ⇒ do
+      if not (clean_path source && clean_path destination) then fail_with "paths may not contain tabs or line endings" else if not (distinct_output_paths source destination) then fail_with "input and output paths must be distinct" else do
+        Just mode ← pure (parse_contrast_mode mode_text)
+          | Nothing ⇒ fail_with "contrast mode must be dark, bright, or signed"
+        Just radius ← pure (parse_argument radius_text)
+          | Nothing ⇒ fail_with "radius must be a nonnegative integer"
+        Just gain ← pure (parse_argument gain_text)
+          | Nothing ⇒ fail_with "gain must be a nonnegative integer"
+        Just noise ← pure (parse_argument noise_text)
+          | Nothing ⇒ fail_with "noise must be a nonnegative integer"
+        run_enhancement_with_mode source destination (LocalContrast radius gain noise) mode
     [_, "enhance", source, destination, radius_text, gain_text, noise_text] ⇒ do
       if not (clean_path source && clean_path destination) then fail_with "paths may not contain tabs or line endings" else if not (distinct_output_paths source destination) then fail_with "input and output paths must be distinct" else do
         Just radius ← pure (parse_argument radius_text)
@@ -105,4 +138,4 @@ main = do
         Just height ← pure (parse_argument height_text)
           | Nothing ⇒ fail_with "crop height must be a nonnegative integer"
         run_crop source destination left top width height
-    _ ⇒ fail_with "usage: cleanup enhance INPUT.ppm OUTPUT.ppm RADIUS GAIN NOISE | cleanup crop INPUT.ppm OUTPUT.ppm LEFT TOP WIDTH HEIGHT"
+    _ ⇒ fail_with "usage: cleanup enhance-mode dark|bright|signed INPUT.ppm OUTPUT.ppm RADIUS GAIN NOISE | cleanup enhance INPUT.ppm OUTPUT.ppm RADIUS GAIN NOISE | cleanup crop INPUT.ppm OUTPUT.ppm LEFT TOP WIDTH HEIGHT"

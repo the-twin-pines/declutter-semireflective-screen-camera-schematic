@@ -337,6 +337,12 @@ record Parameters where
   gain : Int
   noise : Int
 
+public export
+choice contrast_mode one_of
+  dark_marks
+  bright_marks
+  signed_marks
+
 export
 valid_parameters : Parameters → Bool
 valid_parameters contrast =
@@ -345,9 +351,22 @@ valid_parameters contrast =
   contrast.noise >= 0 && contrast.noise <= 32
 
 export
+normalize_with_mode : Parameters → contrast_mode → Int → Int → Int
+normalize_with_mode contrast dark_marks background sample =
+  max 0 (255 - contrast.gain × max 0 (background - sample - contrast.noise))
+normalize_with_mode contrast bright_marks background sample =
+  min 255 (contrast.gain × max 0 (sample - background - contrast.noise))
+normalize_with_mode contrast signed_marks background sample =
+  let residual = sample - background
+      magnitude = max 0 (abs residual - contrast.noise)
+      signed_change = if residual < 0 then 0 - magnitude else magnitude in
+  -- Eight-bit neutral grey leaves room for deviations of either sign.
+  max 0 (min 255 (128 + contrast.gain × signed_change))
+
+export
 normalize_sample : Parameters → Int → Int → Int
 normalize_sample contrast background sample =
-  max 0 (255 - contrast.gain × max 0 (background - sample - contrast.noise))
+  normalize_with_mode contrast dark_marks background sample
 
 -- Three 64-bit integral sums per grid point. A zero top row and left column
 -- make every local rectangle an explicit four-corner difference.
@@ -417,8 +436,8 @@ local_mean background contrast x y channel = do
   pure ((lower_right - lower_left - upper_right + upper_left) `div` area)
 
 export
-enhance : Image → Parameters → IO (Either Text Image)
-enhance source contrast =
+enhance_with_mode : Image → Parameters → contrast_mode → IO (Either Text Image)
+enhance_with_mode source contrast mode =
   if not (valid_parameters contrast)
      then pure (Left "invalid local-contrast radius, gain, or noise subtraction")
      else do
@@ -434,11 +453,15 @@ enhance source contrast =
            green_mean ← local_mean background contrast x y 1
            blue_mean ← local_mean background contrast x y 2
            let changed = RGB
-                 (cast (normalize_sample contrast red_mean (cast pixel.red)))
-                 (cast (normalize_sample contrast green_mean (cast pixel.green)))
-                 (cast (normalize_sample contrast blue_mean (cast pixel.blue)))
+                 (cast (normalize_with_mode contrast mode red_mean (cast pixel.red)))
+                 (cast (normalize_with_mode contrast mode green_mean (cast pixel.green)))
+                 (cast (normalize_with_mode contrast mode blue_mean (cast pixel.blue)))
            accepted ← put_pixel result x y changed
            if accepted then pure (Right ())
                        else pure (Left "internal output-coordinate admission failed during enhancement")
          | Left message ⇒ pure (Left message)
        pure (Right result)
+
+export
+enhance : Image → Parameters → IO (Either Text Image)
+enhance source contrast = enhance_with_mode source contrast dark_marks

@@ -140,3 +140,12 @@ synthetic fixtures; real photographs and their results require private execution
 The scope of this change is pinned source intake, code inspection and a guarded
 first UVDoc entrypoint. It is not a completed model benchmark or accepted
 electrical reconstruction.
+
+## Proposed exact-recovery experiment
+
+[Exact recovery protocol](exact-recovery-v1/README.md) specifies independent
+references, held-out photographs, character/span abstention, invented-mark rates
+and separate conductor tests. Its [assignments](exact-recovery-v1/assignments.md)
+and [change manifest](exact-recovery-v1/changes.tsv) are review proposals.
+No new model execution, checkpoint acquisition or photographic acceptance is
+established by these documents. Historical receipts retain their original scope.

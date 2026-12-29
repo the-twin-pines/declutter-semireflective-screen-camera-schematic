@@ -1,0 +1,12 @@
+check	result	detail
+runner_sha256	OBSERVED	67db695044a5c7c19ccaf17c7bdc8eb1d73ab6657ce6bbc47aed8fab7c39e74f
+no_ocr_runner_exit	PASS	0
+no_ocr_aggregate_status	PASS	NOT_RUN; attempts 0; failures 0
+failed_ocr_runner_exit	PASS	0; region processing succeeded independently of optional OCR
+failed_ocr_aggregate_status	PASS	FAILED; attempts 4; failures 4
+failed_ocr_per_view_exits	PASS	original 1; dark 1; bright 1; signed 1
+original_preservation	PASS	before/after/staged f372049e5e464a2ae81091479f8262d18197998dccece77720f7ede7b85ccc28 in both probes
+application_identity	PASS	launcher, Chez .so, generated .ss, support .so included; sha256sum --check exits 0 for both receipts
+source_identity	PASS	SchematicRaster, Cleanup, RunPaths, FreshFiles and both runner sources included
+photographic_acceptance	UNREVIEWED	synthetic fixtures only; no private photos used
+review	PASS	prior payload-provenance defect and OCR-status ambiguity resolved in observed final script

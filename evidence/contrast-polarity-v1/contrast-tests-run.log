@@ -1,0 +1,61 @@
+PASS: dark mode retains negative residual after noise threshold
+PASS: bright mode retains positive residual after noise threshold
+PASS: signed mode keeps positive and negative residuals around grey
+PASS: opposite-polarity marks are suppressed only in explicit one-sided modes
+PASS: noise threshold includes both endpoints and exact zero
+PASS: all modes clip at byte limits without sign wrap
+PASS: flat field remains uniform in dark mode
+PASS: flat field remains uniform in bright mode
+PASS: flat field remains uniform in signed mode
+PASS: flat source remains unchanged
+PASS: flat field remains uniform in dark mode
+PASS: flat field remains uniform in bright mode
+PASS: flat field remains uniform in signed mode
+PASS: flat source remains unchanged
+PASS: flat field remains uniform in dark mode
+PASS: flat field remains uniform in bright mode
+PASS: flat field remains uniform in signed mode
+PASS: flat source remains unchanged
+PASS: flat field remains uniform in dark mode
+PASS: flat field remains uniform in bright mode
+PASS: flat field remains uniform in signed mode
+PASS: flat source remains unchanged
+PASS: flat field remains uniform in dark mode
+PASS: flat field remains uniform in bright mode
+PASS: flat field remains uniform in signed mode
+PASS: flat source remains unchanged
+PASS: flat field remains uniform in dark mode
+PASS: flat field remains uniform in bright mode
+PASS: flat field remains uniform in signed mode
+PASS: flat source remains unchanged
+PASS: flat field remains uniform in dark mode
+PASS: flat field remains uniform in bright mode
+PASS: flat field remains uniform in signed mode
+PASS: flat source remains unchanged
+PASS: flat field remains uniform in dark mode
+PASS: flat field remains uniform in bright mode
+PASS: flat field remains uniform in signed mode
+PASS: flat source remains unchanged
+PASS: bright stroke fixture admitted
+PASS: bright corner survives with four-sample clipped mean
+PASS: signed corner preserves positive contrast
+PASS: six-sample neighbor retains negative contrast in signed mode
+PASS: one-sided bright mode clips negative neighbor
+PASS: distant flat background remains black
+PASS: legacy dark operation loses the bright stroke
+PASS: legacy distant flat background is also white
+PASS: legacy enhance is byte-identical to explicit dark mode
+PASS: non-square dimensions are retained
+PASS: bright-stroke source remains unchanged
+PASS: neighbor source remains unchanged
+PASS: dark stroke fixture admitted
+PASS: dark corner survives with four-sample clipped mean
+PASS: signed corner preserves negative contrast
+PASS: signed neighbor keeps positive residual
+PASS: one-sided bright mode suppresses the dark corner
+PASS: dark source remains unchanged
+PASS: bright mode rejects invalid radius
+PASS: signed mode rejects excessive gain
+PASS: dark mode rejects negative noise threshold
+PASS: rejected operations do not mutate the original
+PASS: explicit contrast polarity, known raster values, and unchanged sources

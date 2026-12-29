@@ -1,0 +1,21 @@
+check	status	boundary	detail
+compiler	OBSERVED	Idric/Chez host	2bce7677f513d711875e978bd6f5ad28b9e54d58; Linux x86_64
+contrast_compilation	PASS	host compiler	Cleanup and ContrastTests compiled from the material sources.
+contrast_fixtures	PASS	host execution	Literal bright/dark/signed values; clipped non-square neighborhoods; flat fields; source preservation; legacy-dark equality.
+contrast_witness_compilation	PASS	host compiler	ContrastWitness and ContrastWitnessTests compiled.
+contrast_witness_fixtures	PASS	host execution	24 focused checks; wrong digest/RGB, erasure, sign reversal, thresholds, source polarity, shape and manifest controls.
+legacy_raster_suite	PASS	host execution	Existing RasterTests rerun after raster change.
+invalid_mode	PASS	host CLI	Unknown enhancement mode rejected before output creation.
+fresh_output	PASS	host CLI	Reused output rejected with OUTPUT_EXISTS.
+photo_review_compilation	PASS	host compiler	PhotoReview and PhotoReviewTests freshly compiled after raster change.
+photo_review_focused_suite	PASS	host execution	25 existing assertions pass.
+photo_review_fixture	PASS	byte comparison	Newly generated HTML matches committed synthetic fixture exactly; source hash requalified.
+region_runner	PASS	Grease host	Final source handles original copies, fresh outputs, final source checks and actual Chez payload hashes.
+runner_failure_retention	PASS	Grease host	Invalid crop fails; OCR failures retained separately from successful image processing.
+runner_ocr_status	PASS	Grease host	Disabled OCR yields NOT_RUN; invalid trained data yields FAILED and four recorded nonzero OCR exits.
+private_photo_processing	PASS	local photographic execution	Five originals; seven regions; four views each; source digests unchanged. No private pixels or result strings published.
+private_stroke_witnesses	PARTIAL	local photographic evidence	Four diagnostic sample pairs pass in original/bright/signed; legacy dark rejected. Whole characters not established.
+private_text_recovery	PARTIAL	manual comparison of actual OCR	Some field improvements and some regressions; three blurred/oblique headline regions remain unaccepted.
+whole_character_fidelity	NOT_ESTABLISHED	photographic acceptance	Point contrast cannot certify glyphs or exact text.
+learned_model_inference	NOT_RUN	model execution	This change does not run UVDoc, NAFNet or PaddleOCR.
+earlier_faint_mark_regression	UNCHANGED	historical photographic evidence	Existing failure is not resolved by these HMI contrast checks.

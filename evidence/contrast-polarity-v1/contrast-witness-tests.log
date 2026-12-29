@@ -1,0 +1,25 @@
+PASS	known-public-fixture-sha256
+PASS	wrong-source-digest	SOURCE_DIGEST: original decoded P6 is not the frozen photograph
+PASS	bright-stroke-at-half-contrast
+PASS	bright-stroke-below-half-contrast	LOCAL_INFORMATION: letter-stroke at 0,0 directed_contrast=9 required=10
+PASS	erased-bright-stroke	LOCAL_INFORMATION: letter-stroke at 0,0 directed_contrast=0 required=10
+PASS	high-contrast-reversed-stroke	LOCAL_INFORMATION: letter-stroke at 0,0 directed_contrast=-255 required=10
+PASS	source-polarity-mismatch	UNSUPPORTED_WITNESS: source has wrong polarity or contrast below 8 for letter-stroke
+PASS	dark-stroke-at-half-contrast
+PASS	erased-dark-stroke	LOCAL_INFORMATION: letter-stroke at 0,0 directed_contrast=0 required=10
+PASS	source-below-evidence-floor	UNSUPPORTED_WITNESS: source has wrong polarity or contrast below 8 for letter-stroke
+PASS	source-and-candidate-at-eight-level-floor
+PASS	candidate-below-eight-level-floor	LOCAL_INFORMATION: letter-stroke at 0,0 directed_contrast=7 required=8
+PASS	same-shape-wrong-source-rgb	SOURCE_IDENTITY: frozen RGB disagrees for letter-stroke
+PASS	complete-native-manifest
+PASS	candidate-dimension-mismatch	FRAME_SHAPE: source and candidate must match frozen native dimensions
+PASS	empty-manifest-evidence	NONVACUITY: every named region requires an original contrast probe
+PASS	region-without-probes	NONVACUITY: every named region requires an original contrast probe
+PASS	duplicate-region-name	REGION_IDENTITY: duplicate region name
+PASS	out-of-frame-region	REGION_FRAME: region exceeds original dimensions
+PASS	outside-region-probe	PROBE_FRAME: probe does not belong to its named region
+PASS	invalid-channel	PROBE_CHANNEL: expected r, g or b
+PASS	zero-distance-probe	PROBE_COORDINATES: mark and background must be different points
+PASS	unknown-row	MANIFEST_ROWS: unknown row or region/probe count limit exceeded
+PASS	invalid-polarity	POLARITY: expected dark or bright source strokes
+PASS	contrast-witness synthetic suite; photographic character accuracy NOT_ESTABLISHED
