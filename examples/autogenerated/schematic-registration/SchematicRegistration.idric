@@ -537,7 +537,7 @@ emit_view sheet camera view = do
   putStrLn ("transform\t" ++ show sheet ++ "\t" ++ show camera ++ "\t" ++
     show pose.shift_x ++ "\t" ++ show pose.shift_y ++ "\t" ++
     show pose.turn ++ "\t" ++ show pose.perspective)
-  mapM_ (\y ⇒ mapM_ (emit_observation sheet camera view) [0..39]) [0..39]
+  traverse_ (\y ⇒ traverse_ (emit_observation sheet camera view) [0..39]) [0..39]
 
 emit_fused : SyntheticView → SyntheticView → Pose → Pose → Int → Int → IO ()
 emit_fused first second first_pose second_pose column row =
@@ -556,13 +556,13 @@ emit_fixture sheet = do
   emit_view sheet 1 second
   -- The final synthetic 16 sheets retain their *estimated* output source maps.
   -- The two source-camera addresses in a fusion row identify the raw pixels.
-  if sheet `mod` 5 ≟ 0 then
-    case admit_pair first.image second.image of
+  case sheet `mod` 5 ≟ 0 of
+    False ⇒ pure ()
+    True ⇒ case admit_pair first.image second.image of
       Nothing ⇒ putStrLn ("join_refused\t" ++ show sheet)
       Just (first_pose, second_pose) ⇒ do
         putStrLn ("fusion_sheet\t" ++ show sheet)
-        mapM_ (\(x,y) ⇒ emit_fused first second first_pose second_pose x y) scoring_area
-  else pure ()
+        traverse_ (\(x,y) ⇒ emit_fused first second first_pose second_pose x y) scoring_area
 
 passes : DiagramResult → DiagramResult → Bool
 passes training withheld =
@@ -587,7 +587,6 @@ main = do
   report_result "train" train
   report_result "held_out" withheld
   putStrLn ("protocol\tsynthetic-only\tidric-homography-v1\t64-train\t16-held-out")
-  if passes train withheld then do
-    mapM_ emit_fixture sheets
-    pure ()
-  else exitFailure
+  case passes train withheld of
+    True ⇒ traverse_ emit_fixture sheets
+    False ⇒ exitFailure
