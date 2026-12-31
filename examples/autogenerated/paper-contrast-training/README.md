@@ -17,3 +17,19 @@ The executable emits the chosen model coefficient, split sizes, and train/held-o
 ## Execution
 
 The workflow compiles the Idriç source on the maintained Chez backend at compiler pin `2bce7677f513d711875e978bd6f5ad28b9e54d58`. Each run retains its exact source revision, model, validation counts and fit time.
+
+## Alignment sensitivity
+
+The last 96 records compare the first camera alone with five paired views
+of each held-out drawing. The paired views sample the second contrast map
+at the original location, one pixel to the right or left, or rotated by
+±2 atan(1/20) about the image center. Positive rotation is clockwise in
+screen coordinates. All paired views use nearest-neighbor sampling, with
+out-of-bounds samples treated as missing. No interpolation blurs the image.
+The reference drawing and fitted threshold stay fixed.
+
+The split label records the drawing, perturbation and number of false joins.
+A join fills a genuine one-to-three-pixel gap between two marked endpoints
+on the horizontal rail. Invented marks count individual pixels. The cost
+continues to be three times missed ink plus invented marks. The held-out
+right shift is checked against an independent enumeration of the generator.

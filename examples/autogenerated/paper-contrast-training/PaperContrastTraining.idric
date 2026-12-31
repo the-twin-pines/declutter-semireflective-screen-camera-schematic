@@ -99,6 +99,59 @@ complete expected counts =
   counts.unknown > 0 &&
   counts.preserved + counts.missed + counts.invented + counts.clear + counts.unknown ≟ expected
 
+-- Rotate around (11.5,11.5), using the exact unit pair (399,40)/401.
+-- All coordinates shifted by the center are rounded once, to nearest.
+second_view : Int → Int → Int → Int → Int → Maybe Int
+second_view sheet shift turn column row =
+  let cosine = if turn ≟ 0 then 401 else 399
+      sine = turn × 40
+      x = column × 2 - 23
+      y = row × 2 - 23
+      u = (24 × 401 + cosine × x - sine × y) `div` 802 + shift
+      v = (24 × 401 + sine × x + cosine × y) `div` 802 in
+  if u < 1 || v < 1 || u > 22 || v > 22 then Nothing
+    else view_contrast sheet 1 u v
+
+-- Only the second observation moves. Never move the labels or refit.
+observed : Int → Bool → Int → Int → Int → Int → Maybe Int
+observed sheet paired shift turn column row =
+  let first = view_contrast sheet 0 column row in
+  if paired then strongest first (second_view sheet shift turn column row) else first
+
+-- Count a false join only when both real ends and every blank between
+-- them are marked. A spurious pixel by itself need not bridge a break.
+joins : Int → Int → (Int → Int → Maybe Int) → Int
+joins sheet threshold sample =
+  let rail = 4 + (sheet `div` 10) `mod` 8
+      ink = \x ⇒ printed_ink sheet x rail
+      marked = \x ⇒ case sample x rail of
+                       Nothing ⇒ False
+                       Just value ⇒ value >= threshold
+      bridge = \left, right ⇒ ink left && ink right &&
+          all (\x ⇒ not (ink x)) [left + 1 .. right - 1] &&
+          all marked [left..right] in
+  lengthAsInt [ left | left ← [1..20], right ← [left + 2 .. min 22 (left + 4)], bridge left right ]
+  where
+    lengthAsInt : List Int → Int
+    lengthAsInt xs = foldl (\n, _ ⇒ n + 1) 0 xs
+
+alignment_row : Int → Int → Text → Bool → Int → Int → IO ()
+alignment_row threshold sheet label paired shift turn = do
+  let sample = observed sheet paired shift turn
+  let examples = [ Witness (printed_ink sheet x y) (sample x y) | x ← [1..22], y ← [1..22] ]
+  let counts = score examples threshold
+  let joined = joins sheet threshold sample
+  report ("sheet_" ++ show sheet ++ "_" ++ label ++ "_joins_" ++ show joined) threshold counts
+
+alignment : Int → Int → IO ()
+alignment threshold sheet = do
+  alignment_row threshold sheet "single" False 0 0
+  alignment_row threshold sheet "aligned" True 0 0
+  alignment_row threshold sheet "right" True 1 0
+  alignment_row threshold sheet "left" True (-1) 0
+  alignment_row threshold sheet "clockwise" True 0 1
+  alignment_row threshold sheet "counterclockwise" True 0 (-1)
+
 covering
 main : IO ()
 main = do
@@ -114,5 +167,11 @@ main = do
   report "train_fitted" threshold fitted
   report "held_out_fixed" 32 (score held_out 32)
   report "held_out_fitted" threshold evaluated
-  if complete (64 × 484) fitted && complete (16 × 484) evaluated && cost fitted <= cost comparison
+  let withheld = filter (\sheet ⇒ sheet `mod` 5 ≟ 0) sheets
+  traverse_ (alignment threshold) withheld
+  let shifted = score [ Witness (printed_ink sheet x y) (observed sheet True 1 0 x y)
+                      | sheet ← withheld, x ← [1..22], y ← [1..22] ] threshold
+  if threshold ≟ 13 && evaluated.missed ≟ 72 && evaluated.invented ≟ 0 && evaluated.unknown ≟ 242 &&
+     shifted.missed ≟ 196 && shifted.invented ≟ 264 && shifted.unknown ≟ 226 &&
+     complete (64 × 484) fitted && complete (16 × 484) evaluated && cost fitted <= cost comparison
     then pure () else exitFailure
