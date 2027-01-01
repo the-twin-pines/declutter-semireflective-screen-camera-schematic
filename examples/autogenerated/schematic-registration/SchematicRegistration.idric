@@ -1,0 +1,597 @@
+module SchematicRegistration
+
+import Data.List
+import Data.Text
+import System
+
+-- One deliberately bounded homography, with 256 as the fixed-point unit.
+-- The visible page is 32 x 32, photographed onto a 40 x 40 sensor.
+record Pose where
+  constructor CameraPose
+  shift_x : Int
+  shift_y : Int
+  turn : Int
+  perspective : Int
+
+identity_pose : Pose
+identity_pose = CameraPose 0 0 0 0
+
+round_ratio : Int → Int → Int
+round_ratio numerator denominator =
+  if numerator >= 0 then (numerator + denominator `div` 2) `div` denominator
+  else - ((-numerator + denominator `div` 2) `div` denominator)
+
+-- Page -> camera: a 2-D projective map, not an affine approximation.
+project : Pose → Int → Int → (Int, Int)
+project pose column row =
+  let horizontal = column - 16
+      vertical = row - 16
+      denominator = 256 + pose.perspective × vertical in
+  (20 + round_ratio (256 × (horizontal + pose.shift_x) - pose.turn × vertical) denominator,
+   20 + round_ratio (pose.turn × horizontal + 256 × (vertical + pose.shift_y)) denominator)
+
+-- Camera -> page, independently evaluated for each observed camera pixel.
+unproject : Pose → Int → Int → (Int, Int)
+unproject pose sensor_x sensor_y =
+  let horizontal = sensor_x - 20
+      vertical = sensor_y - 20
+      determinant = 256 × (256 - vertical × pose.perspective) +
+                    pose.turn × (pose.turn + horizontal × pose.perspective)
+      right_x = 256 × (horizontal - pose.shift_x)
+      right_y = 256 × (vertical - pose.shift_y)
+      page_x = round_ratio (right_x × (256 - vertical × pose.perspective) +
+                (pose.turn + horizontal × pose.perspective) × right_y) determinant
+      page_y = round_ratio (256 × right_y - pose.turn × right_x) determinant in
+  (page_x + 16, page_y + 16)
+
+-- Four printed calibration crosses. The first three are used to estimate a pose.
+-- The fourth is an independent geometric witness, never consulted by the fit.
+stamp : Int → Int → Int → Int → Bool
+stamp column row anchor_x anchor_y =
+  let dx = column - anchor_x
+      dy = row - anchor_y in
+  (abs dx <= 2 && dy ≟ 0) || (abs dy <= 2 && dx ≟ 0) ||
+  (dx ≟ 2 && dy ≟ 2)
+
+training_anchors : List (Int, Int)
+training_anchors = [(5,5), (26,5), (5,26)]
+
+validation_anchors : List (Int, Int)
+validation_anchors = [(26,26)]
+
+-- A 12-cell synthetic printed identity code, separate from geometric marks.
+-- This is a known synthetic fixture, NOT a claim that real sheets have codes.
+-- Integer-only powers; the code uses at most seven low-order sheet bits.
+-- Recursive calls reduce a nonnegative argument by one each time.
+power_two : Nat → Int
+power_two Z = 1
+power_two (S exponent) = 2 × power_two exponent
+
+binary_digit : Int → Int → Int
+binary_digit sheet bit = (sheet `div` (power_two (cast bit))) `mod` 2
+
+parity : Int → List Int → Int
+parity sheet bits = (sum (map (binary_digit sheet) bits)) `mod` 2
+
+code_digit : Int → Int → Int
+code_digit sheet bit =
+  case bit of
+    7 ⇒ parity sheet [0,1,2,3]
+    8 ⇒ parity sheet [1,2,4,5]
+    9 ⇒ parity sheet [0,3,4,6]
+    10 ⇒ parity sheet [0,1,5,6]
+    11 ⇒ parity sheet [2,3,5,6]
+    _ ⇒ binary_digit sheet bit
+
+code_origin : Int → (Int, Int)
+code_origin bit = (9 + 4 × (bit `mod` 6), 10 + (if bit >= 6 then 4 else 0))
+
+identity_ink : Int → Int → Int → Bool
+identity_ink sheet column row =
+  any (\bit ⇒ let (origin_x, origin_y) = code_origin bit in
+    code_digit sheet bit ≟ 1 && column >= origin_x && column <= origin_x + 2 &&
+    row >= origin_y && row <= origin_y + 2) [0..11]
+
+printed_ink : Int → Int → Int → Bool
+printed_ink sheet column row =
+  if column < 0 || column >= 32 || row < 0 || row >= 32 then False else
+    let wire = 11 + (sheet × 7) `mod` 13
+        rail = 17 + (sheet × 11) `mod` 7
+        gap = 12 + (sheet × 5) `mod` 12
+        calibration = any (\(cx,cy) ⇒ stamp column row cx cy)
+          (training_anchors ++ validation_anchors) in
+    calibration || identity_ink sheet column row ||
+    (column ≟ wire && row >= 17 && row <= 24) ||
+    (row ≟ rail && column >= 11 && column <= 25 && abs (column - gap) > 1) ||
+    (column ≟ 18 && row ≟ 19)
+
+choose_index : Int → List Int → Int
+choose_index position values =
+  case drop (cast position) values of
+    value :: _ ⇒ value
+    [] ⇒ 0
+
+actual_pose : Int → Int → Pose
+actual_pose sheet camera =
+  let rotations = [-24, 0, 24]
+      perspectives = [-3, 0, 3]
+      rotation_index = (sheet × 5 + camera) `mod` 3
+      perspective_index = (sheet × 11 + camera × 2) `mod` 3 in
+  CameraPose ((sheet × 7 + camera × 3) `mod` 5 - 2)
+             ((sheet × 3 + camera × 7) `mod` 5 - 2)
+             (choose_index rotation_index rotations)
+             (choose_index perspective_index perspectives)
+
+-- The generator retains full observed pixels, truth masks and exact inverse
+-- source coordinates. The estimator accepts Frame ONLY, never SyntheticView.
+record Frame where
+  constructor Photograph
+  brightness : List (List Int)
+
+data Visibility = Cropped | Usable | Saturated
+
+record SyntheticView where
+  constructor Simulated
+  image : Frame
+  hidden_pose : Pose
+  visibility_mask : List (List Visibility)      -- exact synthetic status, never fitted
+  exact_sources : List (List (Maybe (Int, Int)))
+
+in_page : Int → Int → Bool
+in_page column row = column >= 0 && column < 32 && row >= 0 && row < 32
+
+mask_at : Pose → Int → Int → Int → Bool → Int → Int → Visibility
+mask_at pose camera flash_x flash_y both_clip sensor_x sensor_y =
+  let (page_x, page_y) = unproject pose sensor_x sensor_y
+      (flash_sensor_x, flash_sensor_y) = project pose flash_x flash_y in
+  if not (in_page page_x page_y) || sensor_x >= 39 || sensor_y >= 39 ||
+     (camera ≟ 0 && sensor_x < 2) || (camera ≟ 1 && sensor_y < 2)
+  then Cropped else
+  if (sensor_x - flash_sensor_x) × (sensor_x - flash_sensor_x) +
+     (sensor_y - flash_sensor_y) × (sensor_y - flash_sensor_y) <= 4
+  then Saturated else Usable
+
+base_light : Int → Int → Int → Int
+base_light sheet column row = if printed_ink sheet column row then 72 else 210
+
+-- Blur, shadow, noise and saturated glare are synthetic observation defects.
+-- In particular, blur can make a thin trace unclassifiable in camera zero.
+raw_light : Int → Int → Int → Int → Int
+raw_light sheet camera column row =
+  if camera ≟ 0 then
+    (3 × base_light sheet column row +
+     base_light sheet (column + 1) row + base_light sheet (column - 1) row +
+     base_light sheet column (row + 1) + base_light sheet column (row - 1)) `div` 7
+  else base_light sheet column row
+
+pixel_value : Int → Int → Pose → Bool → Int → Int → Int
+pixel_value sheet camera pose both_clip sensor_x sensor_y =
+  let flash_x = if camera ≟ 0 || both_clip then 18 else 13
+      flash_y = if camera ≟ 0 || both_clip then 19 else 22
+      mask = mask_at pose camera flash_x flash_y both_clip sensor_x sensor_y
+      (column, row) = unproject pose sensor_x sensor_y
+      noise = ((sensor_x × 11 + sensor_y × 7 + sheet × 13 + camera × 3) `mod` 9) - 4
+      shadow = the Int (if sensor_x > 26 && camera ≟ 0 then 12 else 0) in
+  case mask of
+    Cropped ⇒ -1
+    Saturated ⇒ 255
+    Usable ⇒ max 0 (min 254 (raw_light sheet camera column row + noise - shadow))
+
+source_coordinate : Pose → Int → Int → Int → Bool → Int → Int → Maybe (Int, Int)
+source_coordinate pose camera flash_x flash_y both_clip sensor_x sensor_y =
+  case mask_at pose camera flash_x flash_y both_clip sensor_x sensor_y of
+    Cropped ⇒ Nothing
+    _ ⇒ Just (unproject pose sensor_x sensor_y)
+
+capture : Int → Int → Bool → SyntheticView
+capture sheet camera both_clip =
+  let pose = actual_pose sheet camera
+      flash_x = if camera ≟ 0 || both_clip then 18 else 13
+      flash_y = if camera ≟ 0 || both_clip then 19 else 22
+      pixels = [ [ pixel_value sheet camera pose both_clip x y | x ← [0..39] ] | y ← [0..39] ]
+      masks = [ [ mask_at pose camera flash_x flash_y both_clip x y | x ← [0..39] ] | y ← [0..39] ]
+      sources = [ [ source_coordinate pose camera flash_x flash_y both_clip x y
+                  | x ← [0..39] ] | y ← [0..39] ] in
+  Simulated (Photograph pixels) pose masks sources
+
+at : Int → List a → Maybe a
+at location values =
+  if location < 0 then Nothing else
+    case drop (cast location) values of
+      [] ⇒ Nothing
+      value :: _ ⇒ Just value
+
+at_xy : List (List a) → Int → Int → Maybe a
+at_xy rows column row =
+  case at row rows of
+    Nothing ⇒ Nothing
+    Just cells ⇒ at column cells
+
+pixel_at : Frame → Int → Int → Maybe Int
+pixel_at frame column row = at_xy frame.brightness column row
+
+-- Explicit quality / abstention: clipped and missing pixels have no class;
+-- intensities between 140 and 166 are not forced to either ink or paper.
+read_ink : Frame → Int → Int → Maybe Bool
+read_ink frame sensor_x sensor_y =
+  case pixel_at frame sensor_x sensor_y of
+    Nothing ⇒ Nothing
+    Just brightness ⇒
+      if brightness < 0 || brightness >= 255 then Nothing else
+      if brightness <= 140 then Just True else
+      if brightness >= 166 then Just False else Nothing
+
+record AlignmentCounts where
+  constructor Compared
+  usable : Int
+  mismatched : Int
+  dark_hits : Int
+
+match_one : Frame → Pose → AlignmentCounts → (Int, Int, Bool) → AlignmentCounts
+match_one frame pose counts (column, row, expected) =
+  let (sensor_x, sensor_y) = project pose column row in
+  case read_ink frame sensor_x sensor_y of
+    Nothing ⇒ counts
+    Just observed ⇒
+      let disagrees = case (expected, observed) of
+                        (True, False) ⇒ 1
+                        (False, True) ⇒ 1
+                        _ ⇒ 0
+          hit = if expected && observed then 1 else 0 in
+      Compared (counts.usable + 1) (counts.mismatched + disagrees) (counts.dark_hits + hit)
+
+patch : (Int, Int) → List (Int, Int, Bool)
+patch (centre_x, centre_y) =
+  [ (x, y, stamp x y centre_x centre_y) |
+    x ← [centre_x - 3 .. centre_x + 3],
+    y ← [centre_y - 3 .. centre_y + 3] ]
+
+alignment : Frame → Pose → List (Int, Int) → AlignmentCounts
+alignment frame pose anchors =
+  foldl (match_one frame pose) (Compared 0 0 0) (concatMap patch anchors)
+
+candidates : List Pose
+candidates = [ CameraPose horizontal vertical rotation depth |
+  horizontal ← [-2..2], vertical ← [-2..2],
+  rotation ← [-24,0,24], depth ← [-3,0,3] ]
+
+complexity : Pose → Int
+complexity pose = abs pose.shift_x + abs pose.shift_y +
+                  abs pose.turn `div` 24 + abs pose.perspective `div` 3
+
+choose_pose : Frame → Maybe (Int, Pose) → Pose → Maybe (Int, Pose)
+choose_pose frame best pose =
+  let evidence = alignment frame pose training_anchors
+      cost = 20 × evidence.mismatched - evidence.usable + complexity pose in
+  if evidence.usable < 85 || evidence.dark_hits < 8 then best else
+    case best of
+      Nothing ⇒ Just (cost, pose)
+      Just (best_cost, old_pose) ⇒
+        if cost < best_cost then Just (cost, pose) else best
+
+-- No hidden generator parameter, clean page or sheet number enters this fit.
+fit_pose : Frame → Maybe Pose
+fit_pose frame =
+  case foldl (choose_pose frame) Nothing candidates of
+    Nothing ⇒ Nothing
+    Just (_, pose) ⇒
+      let training = alignment frame pose training_anchors
+          independent = alignment frame pose validation_anchors in
+      if 4 × training.mismatched > training.usable ||
+         independent.usable < 25 || 3 × independent.mismatched > independent.usable ||
+         independent.dark_hits < 3 then Nothing else Just pose
+
+-- This code is *read from the two sensor images*, not from the hidden sheet IDs.
+record IdentityCounts where
+  constructor Identified
+  comparable : Int
+  disagreements : Int
+
+identity_one : Frame → Frame → Pose → Pose → IdentityCounts → Int → IdentityCounts
+identity_one first second first_pose second_pose counts bit =
+  let (origin_x, origin_y) = code_origin bit
+      sample_x = origin_x + 1
+      sample_y = origin_y + 1
+      (first_x, first_y) = project first_pose sample_x sample_y
+      (second_x, second_y) = project second_pose sample_x sample_y in
+  case (read_ink first first_x first_y, read_ink second second_x second_y) of
+    (Just True, Just False) ⇒ Identified (counts.comparable + 1) (counts.disagreements + 1)
+    (Just False, Just True) ⇒ Identified (counts.comparable + 1) (counts.disagreements + 1)
+    (Just _, Just _) ⇒ Identified (counts.comparable + 1) counts.disagreements
+    _ ⇒ counts
+
+admit_pair : Frame → Frame → Maybe (Pose, Pose)
+admit_pair first second =
+  case (fit_pose first, fit_pose second) of
+    (Just first_pose, Just second_pose) ⇒
+      let identity = foldl (identity_one first second first_pose second_pose)
+                           (Identified 0 0) [0..11] in
+      if identity.comparable >= 8 && identity.disagreements ≟ 0
+        then Just (first_pose, second_pose) else Nothing
+    _ ⇒ Nothing
+
+-- Every committed mark or blank comes from one named physical sensor pixel.
+-- Conflicting observations are UNRESOLVED, rather than majority-invented.
+data OutputPixel = Unresolved | FromPixel Bool Int Int Int
+
+fuse : Frame → Frame → Pose → Pose → Int → Int → OutputPixel
+fuse first second first_pose second_pose column row =
+  let (first_x, first_y) = project first_pose column row
+      (second_x, second_y) = project second_pose column row in
+  case (read_ink first first_x first_y, read_ink second second_x second_y) of
+    (Just True, Just False) ⇒ Unresolved
+    (Just False, Just True) ⇒ Unresolved
+    (Just value, _) ⇒ FromPixel value 0 first_x first_y
+    (_, Just value) ⇒ FromPixel value 1 second_x second_y
+    _ ⇒ Unresolved
+
+-- Independent replay of truth mask, observed class, and camera->page coordinate.
+-- Synthetic truth is used here ONLY by the validator, never by fit_pose/fuse.
+audit : SyntheticView → SyntheticView → Int → Int → OutputPixel → Bool
+audit first second column row output =
+  case output of
+    Unresolved ⇒ True
+    FromPixel is_ink camera sensor_x sensor_y ⇒
+      let chosen = if camera ≟ 0 then first else second
+          source = at_xy chosen.exact_sources sensor_x sensor_y
+          mask = at_xy chosen.visibility_mask sensor_x sensor_y
+          observed = read_ink chosen.image sensor_x sensor_y in
+      case (source, mask, observed) of
+        (Just (Just (source_x, source_y)), Just Usable, Just True) ⇒
+          is_ink && abs (column - source_x) <= 1 && abs (row - source_y) <= 1
+        (Just (Just (source_x, source_y)), Just Usable, Just False) ⇒
+          not is_ink && abs (column - source_x) <= 1 && abs (row - source_y) <= 1
+        _ ⇒ False
+
+record FusionCounts where
+  constructor Measured
+  preserved : Int
+  missed : Int
+  invented : Int
+  clear : Int
+  unknown : Int
+  source_correct : Int
+  source_wrong : Int
+
+zero_counts : FusionCounts
+zero_counts = Measured 0 0 0 0 0 0 0
+
+add_counts : FusionCounts → FusionCounts → FusionCounts
+add_counts a b =
+  Measured (a.preserved + b.preserved) (a.missed + b.missed)
+    (a.invented + b.invented) (a.clear + b.clear) (a.unknown + b.unknown)
+    (a.source_correct + b.source_correct) (a.source_wrong + b.source_wrong)
+
+score_one : Int → SyntheticView → SyntheticView → Pose → Pose → FusionCounts → (Int, Int) → FusionCounts
+score_one sheet first second first_pose second_pose counts (column, row) =
+  let truth = printed_ink sheet column row
+      output = fuse first.image second.image first_pose second_pose column row
+      valid_source = audit first second column row output
+      source_ok = the Int (if valid_source then 1 else 0)
+      source_bad = the Int (if valid_source then 0 else 1) in
+  case output of
+    Unresolved ⇒ { unknown $= (+ 1) } counts
+    FromPixel observed _ _ _ ⇒
+      case (truth, observed) of
+        (True, True) ⇒ Measured (counts.preserved + 1) counts.missed counts.invented counts.clear counts.unknown
+                                 (counts.source_correct + source_ok) (counts.source_wrong + source_bad)
+        (True, False) ⇒ Measured counts.preserved (counts.missed + 1) counts.invented counts.clear counts.unknown
+                                 (counts.source_correct + source_ok) (counts.source_wrong + source_bad)
+        (False, True) ⇒ Measured counts.preserved counts.missed (counts.invented + 1) counts.clear counts.unknown
+                                 (counts.source_correct + source_ok) (counts.source_wrong + source_bad)
+        (False, False) ⇒ Measured counts.preserved counts.missed counts.invented (counts.clear + 1) counts.unknown
+                                 (counts.source_correct + source_ok) (counts.source_wrong + source_bad)
+
+scoring_area : List (Int, Int)
+scoring_area = [(column, row) | column ← [10..26], row ← [11..25]]
+
+score_fusion : Int → SyntheticView → SyntheticView → Pose → Pose → FusionCounts
+score_fusion sheet first second first_pose second_pose =
+  foldl (score_one sheet first second first_pose second_pose) zero_counts scoring_area
+
+weighted_errors : FusionCounts → Int
+weighted_errors counts = 3 × counts.missed + counts.invented
+
+-- Independently chosen coordinates; no point in this list is a fit landmark.
+holdout_points : List (Int, Int)
+holdout_points = [(25,25), (4,4), (11,18), (22,23), (15,12)]
+
+pose_error : Pose → Pose → Int
+pose_error estimate truth =
+  sum (map (\(x,y) ⇒ let (a,b) = project estimate x y
+                         (c,d) = project truth x y in abs (a-c) + abs (b-d)) holdout_points)
+
+is_recovered : OutputPixel → Bool
+is_recovered (FromPixel True _ _ _) = True
+is_recovered _ = False
+
+is_unknown : OutputPixel → Bool
+is_unknown Unresolved = True
+is_unknown _ = False
+
+forge : OutputPixel → OutputPixel
+forge Unresolved = Unresolved
+forge (FromPixel ink camera sensor_x sensor_y) = FromPixel ink camera (sensor_x + 4) sensor_y
+
+record DiagramResult where
+  constructor Examined
+  admitted : Int
+  raw_counts : FusionCounts
+  fitted_counts : FusionCounts
+  unaligned_error_sum : Int
+  error_sum : Int
+  error_measurements : Int
+  recovered_mark : Int
+  double_clipped_unknown : Int
+  wrong_page_refused : Int
+  all_clipped_refused : Int
+  forged_source_refused : Int
+
+zero_result : DiagramResult
+zero_result = Examined 0 zero_counts zero_counts 0 0 0 0 0 0 0 0
+
+add_result : DiagramResult → DiagramResult → DiagramResult
+add_result a b =
+  Examined (a.admitted + b.admitted) (add_counts a.raw_counts b.raw_counts)
+    (add_counts a.fitted_counts b.fitted_counts)
+    (a.unaligned_error_sum + b.unaligned_error_sum) (a.error_sum + b.error_sum)
+    (a.error_measurements + b.error_measurements) (a.recovered_mark + b.recovered_mark)
+    (a.double_clipped_unknown + b.double_clipped_unknown)
+    (a.wrong_page_refused + b.wrong_page_refused)
+    (a.all_clipped_refused + b.all_clipped_refused)
+    (a.forged_source_refused + b.forged_source_refused)
+
+all_clipped : Frame
+all_clipped = Photograph [ [255 | x ← [0..39] ] | y ← [0..39] ]
+
+-- Failure tests are run exclusively on the sixteen withheld diagrams.
+negative_controls : Int → SyntheticView → SyntheticView → Pose → Pose → (Int, Int, Int, Int, Int)
+negative_controls sheet first second first_pose second_pose =
+  let first_clipped = capture sheet 0 True
+      second_clipped = capture sheet 1 True
+      clipped_unknown = case admit_pair first_clipped.image second_clipped.image of
+                          Nothing ⇒ 0
+                          Just (pa,pb) ⇒
+                            if is_unknown (fuse first_clipped.image second_clipped.image pa pb 18 19)
+                              then 1 else 0
+      alien = capture (sheet + 1) 1 False
+      wrong_refused = case admit_pair first.image alien.image of
+                        Nothing ⇒ 1
+                        _ ⇒ 0
+      totally_clipped = case admit_pair all_clipped all_clipped of
+                          Nothing ⇒ 1
+                          _ ⇒ 0
+      mark = fuse first.image second.image first_pose second_pose 18 19
+      forged_refused = case mark of
+                         Unresolved ⇒ 0
+                         _ ⇒ if audit first second 18 19 (forge mark) then 0 else 1
+      recovered = case read_ink first.image (fst (project first_pose 18 19))
+                                                (snd (project first_pose 18 19)) of
+                    Nothing ⇒ if is_recovered mark then 1 else 0
+                    _ ⇒ 0 in
+  (recovered, clipped_unknown, wrong_refused, totally_clipped, forged_refused)
+
+examine : Int → DiagramResult
+examine sheet =
+  let first = capture sheet 0 False
+      second = capture sheet 1 False
+      baseline = score_fusion sheet first second identity_pose identity_pose
+      baseline_geometry = pose_error identity_pose first.hidden_pose +
+                          pose_error identity_pose second.hidden_pose in
+  case admit_pair first.image second.image of
+    Nothing ⇒ Examined 0 baseline zero_counts baseline_geometry 0 0 0 0 0 0 0
+    Just (pa,pb) ⇒
+      let fitted = score_fusion sheet first second pa pb
+          geometric_error = pose_error pa first.hidden_pose + pose_error pb second.hidden_pose
+          check_negatives = sheet `mod` 5 ≟ 0
+          controls : (Int, Int, Int, Int, Int) =
+            if check_negatives then negative_controls sheet first second pa pb
+            else (0,0,0,0,0) in
+      case controls of
+        (recovered, clipped, alien, all_clip, forged) ⇒
+          Examined 1 baseline fitted baseline_geometry geometric_error (2 × cast (length holdout_points))
+                   recovered clipped alien all_clip forged
+
+report_counts : Text → Text → FusionCounts → IO ()
+report_counts split method counts =
+  putStrLn ("metric\t" ++ split ++ "\t" ++ method ++ "\t" ++
+    show counts.preserved ++ "\t" ++ show counts.missed ++ "\t" ++
+    show counts.invented ++ "\t" ++ show counts.clear ++ "\t" ++
+    show counts.unknown ++ "\t" ++ show counts.source_correct ++ "\t" ++
+    show counts.source_wrong ++ "\t" ++ show (weighted_errors counts))
+
+report_result : Text → DiagramResult → IO ()
+report_result split result = do
+  report_counts split "unaligned" result.raw_counts
+  report_counts split "registered" result.fitted_counts
+  putStrLn ("gate\t" ++ split ++ "\tadmitted\t" ++ show result.admitted)
+  putStrLn ("gate\t" ++ split ++ "\tunaligned_l1_sum\t" ++ show result.unaligned_error_sum)
+  putStrLn ("gate\t" ++ split ++ "\tregistration_l1_sum\t" ++ show result.error_sum)
+  putStrLn ("gate\t" ++ split ++ "\tregistration_checks\t" ++ show result.error_measurements)
+  putStrLn ("gate\t" ++ split ++ "\trecovered_mark\t" ++ show result.recovered_mark)
+  putStrLn ("gate\t" ++ split ++ "\tboth_clipped_unknown\t" ++ show result.double_clipped_unknown)
+  putStrLn ("gate\t" ++ split ++ "\twrong_page_refused\t" ++ show result.wrong_page_refused)
+  putStrLn ("gate\t" ++ split ++ "\tall_clipped_refused\t" ++ show result.all_clipped_refused)
+  putStrLn ("gate\t" ++ split ++ "\tforged_source_refused\t" ++ show result.forged_source_refused)
+
+-- Persistent, replayable per-pixel receipts. The mask and source columns
+-- originate with the SIMULATOR, not the reconstruction or the fitter.
+emit_observation : Int → Int → SyntheticView → Int → Int → IO ()
+emit_observation sheet camera view sensor_x sensor_y =
+  let brightness = case pixel_at view.image sensor_x sensor_y of
+                     Just value ⇒ value
+                     Nothing ⇒ -1
+      visible = case at_xy view.visibility_mask sensor_x sensor_y of
+                  Just Cropped ⇒ 0
+                  Just Usable ⇒ 1
+                  Just Saturated ⇒ 2
+                  Nothing ⇒ 0
+      source = at_xy view.exact_sources sensor_x sensor_y
+      coordinates : (Int, Int) =
+        case source of
+          Just (Just (x,y)) ⇒ (x,y)
+          _ ⇒ (-1,-1) in
+  putStrLn ("observation\t" ++ show sheet ++ "\t" ++ show camera ++ "\t" ++
+    show sensor_x ++ "\t" ++ show sensor_y ++ "\t" ++ show brightness ++ "\t" ++
+    show visible ++ "\t" ++ show (fst coordinates) ++ "\t" ++ show (snd coordinates))
+
+emit_view : Int → Int → SyntheticView → IO ()
+emit_view sheet camera view = do
+  let pose = view.hidden_pose
+  putStrLn ("transform\t" ++ show sheet ++ "\t" ++ show camera ++ "\t" ++
+    show pose.shift_x ++ "\t" ++ show pose.shift_y ++ "\t" ++
+    show pose.turn ++ "\t" ++ show pose.perspective)
+  let samples = the (List Int) [0..39]
+  traverse_ (\y ⇒ traverse_ (\x ⇒ emit_observation sheet camera view x y) samples) samples
+
+emit_fused : SyntheticView → SyntheticView → Pose → Pose → Int → Int → IO ()
+emit_fused first second first_pose second_pose column row =
+  let output = fuse first.image second.image first_pose second_pose column row in
+  case output of
+    Unresolved ⇒ putStrLn ("fusion\t" ++ show column ++ "\t" ++ show row ++ "\tunknown\t-1\t-1\t-1")
+    FromPixel ink camera x y ⇒
+      putStrLn ("fusion\t" ++ show column ++ "\t" ++ show row ++ "\t" ++
+        (if ink then "ink" else "clear") ++ "\t" ++ show camera ++ "\t" ++ show x ++ "\t" ++ show y)
+
+emit_fixture : Int → IO ()
+emit_fixture sheet = do
+  let first = capture sheet 0 False
+  let second = capture sheet 1 False
+  emit_view sheet 0 first
+  emit_view sheet 1 second
+  -- The final synthetic 16 sheets retain their *estimated* output source maps.
+  -- The two source-camera addresses in a fusion row identify the raw pixels.
+  case sheet `mod` 5 ≟ 0 of
+    False ⇒ pure ()
+    True ⇒ case admit_pair first.image second.image of
+      Nothing ⇒ putStrLn ("join_refused\t" ++ show sheet)
+      Just (first_pose, second_pose) ⇒ do
+        putStrLn ("fusion_sheet\t" ++ show sheet)
+        traverse_ (\(x,y) ⇒ emit_fused first second first_pose second_pose x y) scoring_area
+
+passes : DiagramResult → DiagramResult → Bool
+passes training withheld =
+  training.admitted ≟ 64 && withheld.admitted ≟ 16 &&
+  withheld.error_measurements ≟ 160 && withheld.error_sum <= 160 &&
+  withheld.error_sum < withheld.unaligned_error_sum &&
+  withheld.fitted_counts.source_wrong ≟ 0 &&
+  withheld.fitted_counts.preserved > withheld.raw_counts.preserved &&
+  weighted_errors withheld.fitted_counts < weighted_errors withheld.raw_counts &&
+  withheld.recovered_mark ≟ 16 && withheld.double_clipped_unknown ≟ 16 &&
+  withheld.wrong_page_refused ≟ 16 && withheld.all_clipped_refused ≟ 16 &&
+  withheld.forged_source_refused ≟ 16
+
+covering
+main : IO ()
+main = do
+  let sheets = the (List Int) [0..79]
+  let training_ids = filter (\sheet ⇒ not (sheet `mod` 5 ≟ 0)) sheets
+  let withheld_ids = filter (\sheet ⇒ sheet `mod` 5 ≟ 0) sheets
+  let train = foldl add_result zero_result (map examine training_ids)
+  let withheld = foldl add_result zero_result (map examine withheld_ids)
+  report_result "train" train
+  report_result "held_out" withheld
+  putStrLn ("protocol\tsynthetic-only\tidric-homography-v1\t64-train\t16-held-out")
+  case passes train withheld of
+    True ⇒ traverse_ emit_fixture sheets
+    False ⇒ exitFailure
